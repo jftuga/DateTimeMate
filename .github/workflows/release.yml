@@ -11,6 +11,11 @@ jobs:
   build:
     name: GoReleaser Build
     runs-on: ubuntu-latest
+    env:
+      # Job-wide so the tests run in a DST-observing zone (the runner default
+      # is UTC, which skips TestExplicitZonePreservedAcrossDST) and GoReleaser
+      # stamps build dates in the same zone as before.
+      TZ: 'America/New_York'
 
     steps:
       - name: Check out code into the Go module directory
@@ -24,11 +29,16 @@ jobs:
           go-version: "1.x"
         id: go
 
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run go test
+        run: go test -count=1 ./...
+
       - name: run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         env:
           HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TZ: 'America/New_York'
         with:
           args: release --clean

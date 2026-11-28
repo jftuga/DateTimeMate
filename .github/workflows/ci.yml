@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Vet and Test
+    runs-on: ubuntu-latest
+    env:
+      # Run in a DST-observing zone; the runner default is UTC, which skips
+      # TestExplicitZonePreservedAcrossDST. Matches release.yml.
+      TZ: 'America/New_York'
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set Up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.x"
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run go test
+        run: go test -count=1 ./...
