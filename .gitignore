@@ -23,3 +23,7 @@ go.work.sum
 
 # PR description scratch file; never committed by convention
 PR.md
+
+# Local review notes and learning projects; not part of the repo
+PRODUCTION_READINESS.md
+research/
