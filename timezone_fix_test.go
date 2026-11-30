@@ -2,8 +2,10 @@
 // batch (findings TZ-1 through TZ-12 of the v1.13.0 tz bug hunt): unix
 // timestamp sources, rejection of contradictory zone combinations, ±HH
 // offset suffixes, offset error propagation, case-insensitive IANA names,
-// and alias parsing edge cases. Unlike the original timezone_test.go it
-// uses only the standard testing package, per current repo policy.
+// and alias parsing edge cases, plus the later ±HH:MM, ±HHMM, and
+// UTC±H[:MM] offset forms for sources and targets. Unlike the original
+// timezone_test.go it uses only the standard testing package, per current
+// repo policy.
 // Instants are compared via Unix seconds so results do not depend on the
 // time zone of the machine running the tests.
 package DateTimeMate
@@ -131,7 +133,7 @@ func TestTimezoneOutputFormatRoundTrip(t *testing.T) {
 
 	// TZ-3b: the CLI output format re-parses to the same instant, even
 	// for zones with numeric abbreviations such as +08 and -12
-	for _, target := range []string{"Antarctica/Casey", "Etc/GMT+12", "America/New_York", "Asia/Kathmandu"} {
+	for _, target := range []string{"Antarctica/Casey", "Etc/GMT+12", "America/New_York", "Asia/Kathmandu", "19800", "UTC-09:30"} {
 		result, err := conv.ConvertTimeZone("2024-01-15 12:00:00 UTC", target)
 		if err != nil {
 			t.Fatalf("convert to %s: %v", target, err)
@@ -177,11 +179,12 @@ func TestTimezoneConflictingSourceZones(t *testing.T) {
 func TestTimezoneSecondsOffsetTargets(t *testing.T) {
 	conv := setupConverter()
 
-	// TZ-5 (decided): sign-prefixed 3-4 digit targets read as ±HHMM, so
-	// reject them with the equivalent value in seconds; TZ-8 makes the
-	// detail visible instead of a bare "invalid timezone specification"
-	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "+0530", "use 19800 for +05:30")
-	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "-0500", "use -18000 for -05:00")
+	// TZ-5 (superseded): sign-prefixed 3-4 digit targets used to be
+	// rejected with a seconds hint; ±HHMM is now a supported offset form,
+	// and a 3-digit field is malformed rather than a seconds value. TZ-8
+	// keeps the detail visible instead of a bare "invalid timezone
+	// specification"
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "+530", `invalid UTC offset "+530"`)
 
 	// TZ-8: the range message reaches the user
 	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "50401", "out of valid range")
@@ -195,6 +198,98 @@ func TestTimezoneSecondsOffsetTargets(t *testing.T) {
 	if name, _ := result.Zone(); name != "UTC+05:30" {
 		t.Errorf("seconds target zone name: got %q, want \"UTC+05:30\"", name)
 	}
+}
+
+func TestTimezoneUTCOffsetSources(t *testing.T) {
+	conv := setupConverter()
+	want := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC).Unix()
+
+	// ±HH:MM, ±HHMM, and UTC-prefixed forms (case-insensitive, with a
+	// single-digit hour allowed after the prefix) are trailing offsets
+	sources := []string{
+		"2024-01-15 13:00 UTC+01:00",
+		"2024-01-15 07:00 UTC-05:00",
+		"2024-01-15 13:00 UTC+1",
+		"2024-01-15 07:00 utc-5",
+		"2024-01-15 17:30 UTC+5:30",
+		"2024-01-15 02:30 UTC-9:30",
+		"2024-01-15 13:00 UTC+01",
+		"2024-01-15 13:00 UTC+0100",
+		"2024-01-15 17:30:00 +05:30",
+		"2024-01-15 17:30 +0530",
+		"2024-01-15 02:30:00 -09:30",
+		"2024-01-16 02:00:00 +14:00",
+		"2024-01-15 00:00:00 -12:00",
+		// layouts that carry ±HHMM inside a fixed format keep parsing as a
+		// whole when the preceding wall clock is not a zone-less form
+		"Mon, 15 Jan 2024 13:00:00 +0100",
+		"15 Jan 24 13:00 +0100",
+		// a wall clock carrying the same offset as the suffix is accepted
+		"2024-01-15 17:30:00 +0530 UTC+05:30",
+	}
+	for _, source := range sources {
+		if got := mustConvertUnix(t, conv, source, "UTC"); got != want {
+			t.Errorf("%q: got unix %d, want %d", source, got, want)
+		}
+	}
+
+	// a bare time of day with an offset means that time on the offset's
+	// own day; compare only the time of day so the test does not depend on
+	// the current date
+	result, err := conv.ConvertTimeZone("09:25:30 UTC+01:00", "UTC")
+	if err != nil {
+		t.Fatalf("bare time with UTC+01:00: %v", err)
+	}
+	if got := result.Format("15:04:05"); got != "08:25:30" {
+		t.Errorf("bare time with UTC+01:00: got %s, want 08:25:30", got)
+	}
+
+	// malformed, out-of-range, and GMT-prefixed forms error
+	mustFailConvert(t, conv, "2024-01-15 12:00 UTC+", "UTC", `invalid UTC offset "UTC+"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00 +5:30", "UTC", `invalid UTC offset "+5:30"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00 UTC+5:3", "UTC", `invalid UTC offset "UTC+5:3"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00 UTC+5:60", "UTC", "minutes must be 00-59")
+	mustFailConvert(t, conv, "2024-01-15 12:00 +530", "UTC", `invalid UTC offset "+530"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00 -5", "UTC", `invalid UTC offset "-5"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00 +05:60", "UTC", "minutes must be 00-59")
+	mustFailConvert(t, conv, "2024-01-15 12:00 +14:30", "UTC", "out of valid range")
+	mustFailConvert(t, conv, "2024-01-15 12:00 UTC-12:01", "UTC", "out of valid range")
+	mustFailConvert(t, conv, "2024-01-15 12:00 GMT+1", "UTC", "unable to parse")
+
+	// a wall clock offset that contradicts the suffix is rejected rather
+	// than resolved by a whole-string fallback
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 +0900 -0500", "UTC", "source names both")
+}
+
+func TestTimezoneUTCOffsetTargets(t *testing.T) {
+	conv := setupConverter()
+	tests := []struct {
+		target string
+		want   string
+	}{
+		{"+05:30", "2024-01-15 17:30:00 +0530 UTC+05:30"},
+		{"+0530", "2024-01-15 17:30:00 +0530 UTC+05:30"},
+		{"UTC+1", "2024-01-15 13:00:00 +0100 UTC+01:00"},
+		{"utc-09:30", "2024-01-15 02:30:00 -0930 UTC-09:30"},
+		{"-0500", "2024-01-15 07:00:00 -0500 UTC-05:00"},
+		{"+12", "2024-01-16 00:00:00 +1200 UTC+12:00"},
+		{"UTC+5:45", "2024-01-15 17:45:00 +0545 UTC+05:45"},
+	}
+	for _, tt := range tests {
+		result, err := conv.ConvertTimeZone("2024-01-15 12:00:00 UTC", tt.target)
+		if err != nil {
+			t.Errorf("target %q: unexpected error: %v", tt.target, err)
+			continue
+		}
+		if got := result.Format("2006-01-02 15:04:05 -0700 MST"); got != tt.want {
+			t.Errorf("target %q: got %q, want %q", tt.target, got, tt.want)
+		}
+	}
+
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "+5:30", `invalid UTC offset "+5:30"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "-5", `invalid UTC offset "-5"`)
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "+14:30", "out of valid range")
+	mustFailConvert(t, conv, "2024-01-15 12:00:00 UTC", "GMT+1", "invalid timezone specification")
 }
 
 func TestTimezoneCaseInsensitiveIANANames(t *testing.T) {

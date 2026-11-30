@@ -46,6 +46,17 @@ func init() {
 	tzCmd.Flags().BoolVarP(&optTzForce, "force", "f", false, "convert date/times before 1970 despite unreliable time zone data")
 	tzCmd.Flags().StringVar(&optTzFormat, "format", "", "output results with strftime formatting")
 	tzCmd.MarkFlagsMutuallyExclusive("list-zones", "list-iana")
+	tzCmd.SetFlagErrorFunc(negativeOffsetHint)
+}
+
+// negativeOffsetHint rewrites the cryptic pflag error produced when a
+// negative UTC offset target such as -05:00 is parsed as shorthand flags;
+// any other flag error is returned unchanged
+func negativeOffsetHint(cmd *cobra.Command, err error) error {
+	if isNegativeNumberFlagError(err) {
+		return fmt.Errorf("a negative UTC offset is read as a flag; write it as UTC-05:00, or put -- before the arguments, e.g.:\n  dtmate tz \"12:00 UTC\" UTC-05:00\n  dtmate tz -- \"12:00 UTC\" -05:00\n")
+	}
+	return err
 }
 
 func newTimeZoneConverter() *DateTimeMate.TimeZoneConverter {
@@ -60,9 +71,26 @@ func newTimeZoneConverter() *DateTimeMate.TimeZoneConverter {
 		DateTimeMate.TimeZoneConverterWithAllowPre1970(optTzForce))
 }
 
+// tzOutputLayout is the default rendering of a tz result; it re-parses as
+// a tz source, so output can be fed back in
+const tzOutputLayout = "2006-01-02 15:04:05 -0700 MST"
+
+// tzResult converts source to target and renders the result in
+// tzOutputLayout, or with the strftime format when one is given
+func tzResult(tz *DateTimeMate.TimeZoneConverter, source, target, format string) (string, error) {
+	result, err := tz.ConvertTimeZone(source, target)
+	if err != nil {
+		return "", err
+	}
+	if format == "" {
+		return result.Format(tzOutputLayout), nil
+	}
+	return DateTimeMate.FormatTime(result, format)
+}
+
 func outputTzConversion(source, target string) {
 	tz := newTimeZoneConverter()
-	result, err := tz.ConvertTimeZone(source, target)
+	formatted, err := tzResult(tz, source, target, optTzFormat)
 	if err != nil {
 		if errors.Is(err, DateTimeMate.ErrPre1970) {
 			fmt.Fprintln(os.Stderr, err, "(use --force to convert anyway)")
@@ -73,14 +101,6 @@ func outputTzConversion(source, target string) {
 	}
 	for _, warning := range tz.Warnings(source, target) {
 		fmt.Fprintln(os.Stderr, "warning:", warning)
-	}
-	formatted := result.Format("2006-01-02 15:04:05 -0700 MST")
-	if optTzFormat != "" {
-		formatted, err = DateTimeMate.FormatTime(result, optTzFormat)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 	}
 	if optRootNoNewline {
 		fmt.Print(formatted)

@@ -437,6 +437,10 @@ func TestTimezoneWarnings(t *testing.T) {
 	// unambiguous zones do not warn
 	assert.Empty(t, conv.Warnings("2024-01-15 12:00:00 UTC", "JST"))
 
+	// UTC offset forms are not zone names, so they never warn
+	assert.Empty(t, conv.Warnings("2024-01-15 12:00 UTC+01:00", "UTC-05:00"))
+	assert.Empty(t, conv.Warnings("2024-01-15 12:00 +05:30", "UTC+1"))
+
 	// an alias resolves the ambiguity, so no warning
 	aliases, err := ParseZoneAliases("IST=Asia/Jerusalem")
 	assert.NoError(t, err)
