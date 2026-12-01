@@ -22,7 +22,7 @@ var ReadmeMd string
 
 const (
 	ModName    string = "DateTimeMate"
-	ModVersion string = "1.22.0"
+	ModVersion string = "1.23.0"
 	ModUrl     string = "https://github.com/jftuga/DateTimeMate"
 )
 
@@ -280,10 +280,11 @@ func validateParsedZone(t time.Time) (time.Time, error) {
 	if offset != 0 || zeroOffsetZoneNames[strings.ToUpper(name)] {
 		return t, nil
 	}
-	if loc, shaped, serr := parseOffsetSuffix(name); shaped {
+	if seconds, shaped, serr := parseUTCOffset(name); shaped {
 		if serr != nil {
 			return time.Time{}, serr
 		}
+		loc := time.FixedZone(name, seconds)
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc), nil
 	}
 	return time.Time{}, fmt.Errorf("zone abbreviation %q is not resolvable in this input position", name)

@@ -176,24 +176,40 @@ func FormatUTCOffset(seconds int) string {
 }
 
 // parseSourceTime parses a date/time string; when the last field names a
-// resolvable time zone or a ±HH UTC offset, the preceding wall clock is
-// interpreted in that zone, otherwise the whole string is parsed as a
-// local date/time, with 10 and 13 digit integers read as unix timestamps
+// resolvable time zone or a UTC offset (see parseUTCOffset), the preceding
+// wall clock is interpreted in that zone, otherwise the whole string is
+// parsed as a local date/time, with 10 and 13 digit integers read as unix
+// timestamps. A trailing offset whose wall clock does not parse on its own
+// falls back to parsing the whole string, because layouts such as RFC1123Z
+// ("Mon, 02 Jan 2006 15:04:05 -0700") carry the offset as part of a fixed
+// layout; a wall clock that parses but contradicts the offset never falls
+// back, and the wall clock error is kept if the fallback fails too
 func (c *TimeZoneConverter) parseSourceTime(input string) (time.Time, error) {
 	if idx := strings.LastIndex(input, " "); idx != -1 {
 		token := input[idx+1:]
 		wall := strings.TrimSpace(input[:idx])
-		loc, shaped, err := parseOffsetSuffix(token)
+		seconds, shaped, err := parseUTCOffset(token)
 		if err != nil {
 			return time.Time{}, err
 		}
-		if !shaped && isZoneName(token) {
+		var loc *time.Location
+		if shaped {
+			loc = utcOffsetZone(seconds)
+		} else if isZoneName(token) {
 			if resolved, rerr := c.resolveLocation(token); rerr == nil {
 				loc = resolved
 			}
 		}
 		if loc != nil {
-			return c.parseWallClockIn(input, wall, token, loc)
+			t, werr := c.parseWallClockIn(input, wall, token, loc)
+			if werr != nil && shaped {
+				if _, perr := parseDateTimeIn(wall, loc); perr != nil {
+					if whole, err := parseDateTimeOrUnix(input); err == nil {
+						return whole, nil
+					}
+				}
+			}
+			return t, werr
 		}
 	}
 	return parseDateTimeOrUnix(input)
@@ -237,26 +253,78 @@ func reconcileZones(t time.Time, zone string, loc *time.Location) (time.Time, er
 	return t.In(loc), nil
 }
 
-// parseOffsetSuffix interprets a ±NN field as a whole-hour UTC offset
-// (e.g. "+08" or "-12", the abbreviation form many IANA zones print),
-// used both for trailing source fields and for repairing zone tokens that
-// time.Parse fabricated; ±NNNN fields are left to the date/time parser's
-// -0700 layout. shaped reports whether the field has the ±NN form at all:
-// a shaped but out-of-range field errors rather than falling through to
-// parsers that would silently drop it
-func parseOffsetSuffix(token string) (loc *time.Location, shaped bool, err error) {
-	if len(token) != 3 || (token[0] != '+' && token[0] != '-') || !isAllDigits(token[1:]) {
-		return nil, false, nil
+// parseUTCOffset parses a UTC offset written as ±HH, ±HHMM, or ±HH:MM
+// (e.g. "+08", the abbreviation form many IANA zones print, or "-05:00"),
+// optionally prefixed with a case-insensitive "UTC", which also permits a
+// single-digit hour ("UTC+1" or "UTC+5:30"); the result is in seconds east
+// of UTC. It is used for trailing source fields, for targets, and for
+// repairing zone tokens that time.Parse fabricated. shaped reports whether
+// the field is offset-shaped at all: a "UTC±" prefix, or a sign followed
+// by 1-4 digits or by a colon-bearing field. A shaped but malformed or
+// out-of-range field errors rather than falling through to parsers that
+// would silently drop or misread it; longer signed digit runs (e.g.
+// "-34200") are not shaped and are left to the seconds parser. "GMT±" is
+// deliberately unsupported: IANA's Etc/GMT+1 means UTC-1, so the sign
+// would be a trap
+func parseUTCOffset(token string) (seconds int, shaped bool, err error) {
+	body, prefixed := token, false
+	if len(token) > 3 && strings.EqualFold(token[:3], "UTC") && (token[3] == '+' || token[3] == '-') {
+		body, prefixed = token[3:], true
 	}
-	hours, _ := strconv.Atoi(token[1:])
-	seconds := hours * 3600
-	if token[0] == '-' {
+	if body == "" || (body[0] != '+' && body[0] != '-') {
+		return 0, false, nil
+	}
+	digits := body[1:]
+	if !prefixed && !strings.Contains(digits, ":") && !(isAllDigits(digits) && len(digits) <= 4) {
+		return 0, false, nil
+	}
+	hours, minutes, ok := offsetFields(digits, prefixed)
+	if !ok {
+		return 0, true, fmt.Errorf("invalid UTC offset %q: expected ±HH, ±HHMM, ±HH:MM, or UTC±H[:MM]", token)
+	}
+	if minutes > 59 {
+		return 0, true, fmt.Errorf("invalid UTC offset %q: minutes must be 00-59", token)
+	}
+	seconds = hours*3600 + minutes*60
+	if body[0] == '-' {
 		seconds = -seconds
 	}
 	if seconds < -43200 || seconds > 50400 {
-		return nil, true, fmt.Errorf("offset %q out of valid range (-12:00 to +14:00)", token)
+		return 0, true, fmt.Errorf("offset %q out of valid range (-12:00 to +14:00)", token)
 	}
-	return time.FixedZone(token, seconds), true, nil
+	return seconds, true, nil
+}
+
+// offsetFields splits the unsigned part of a UTC offset into hours and
+// minutes; the accepted shapes are HH, HHMM, and HH:MM, plus H and H:MM
+// when oneDigitHour is set (the "UTC±H" and "UTC±H:MM" forms)
+func offsetFields(digits string, oneDigitHour bool) (hours, minutes int, ok bool) {
+	var hh, mm string
+	switch {
+	case len(digits) == 1 && oneDigitHour && isAllDigits(digits):
+		hh = digits
+	case len(digits) == 2 && isAllDigits(digits):
+		hh = digits
+	case len(digits) == 4 && isAllDigits(digits):
+		hh, mm = digits[:2], digits[2:]
+	case len(digits) == 5 && digits[2] == ':' && isAllDigits(digits[:2]) && isAllDigits(digits[3:]):
+		hh, mm = digits[:2], digits[3:]
+	case len(digits) == 4 && oneDigitHour && digits[1] == ':' && isAllDigits(digits[:1]) && isAllDigits(digits[2:]):
+		hh, mm = digits[:1], digits[2:]
+	default:
+		return 0, 0, false
+	}
+	hours, _ = strconv.Atoi(hh)
+	if mm != "" {
+		minutes, _ = strconv.Atoi(mm)
+	}
+	return hours, minutes, true
+}
+
+// utcOffsetZone returns a fixed zone for an offset in seconds east of UTC,
+// named in the UTC±HH:MM form the tz CLI prints and accepts back
+func utcOffsetZone(seconds int) *time.Location {
+	return time.FixedZone("UTC"+FormatUTCOffset(seconds), seconds)
 }
 
 // isZoneName reports whether a field can name a time zone: an IANA path
@@ -282,7 +350,8 @@ func isZoneName(s string) bool {
 
 // resolveLocation resolves a time zone given as an aliased abbreviation,
 // an abbreviation from ZoneAbbrevs (a fixed offset), an IANA name
-// (DST aware, case-insensitive), or a UTC offset in seconds; abbreviations
+// (DST aware, case-insensitive), a UTC offset such as "+05:30" or "UTC+1"
+// (see parseUTCOffset), or a UTC offset in seconds; abbreviations
 // are checked before IANA names because CET, EET, and WET are also IANA
 // legacy zones with DST rules, which would silently turn "08:30 CET" on a
 // summer date into 08:30 CEST; every other colliding name (EST, MST, HST,
@@ -302,9 +371,15 @@ func (c *TimeZoneConverter) resolveLocation(zone string) (*time.Location, error)
 	if loc, err := loadIANALocation(zone); err == nil {
 		return loc, nil
 	}
+	if seconds, shaped, err := parseUTCOffset(zone); shaped {
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
+		}
+		return utcOffsetZone(seconds), nil
+	}
 	offset, err := parseOffset(zone)
 	if err == nil {
-		return time.FixedZone("UTC"+FormatUTCOffset(offset), offset), nil
+		return utcOffsetZone(offset), nil
 	}
 	if len(zone) > 0 && (zone[0] == '+' || zone[0] == '-' || (zone[0] >= '0' && zone[0] <= '9')) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
@@ -340,15 +415,9 @@ func loadIANALocation(name string) (*time.Location, error) {
 
 // parseOffset parses a UTC offset given in seconds (e.g. "19800" or
 // "-34200") and validates it falls within -12:00 to +14:00; sign-prefixed
-// 3-4 digit values are rejected because the user almost certainly meant
-// ±HHMM, not seconds
+// values of 1-4 digits never reach it because parseUTCOffset claims them
+// as ±HH or ±HHMM
 func parseOffset(offset string) (int, error) {
-	if len(offset) > 1 && (offset[0] == '+' || offset[0] == '-') {
-		digits := offset[1:]
-		if isAllDigits(digits) && (len(digits) == 3 || len(digits) == 4) {
-			return 0, hhmmOffsetError(offset, digits)
-		}
-	}
 	seconds, err := strconv.Atoi(strings.TrimPrefix(offset, "+"))
 	if err != nil {
 		return 0, fmt.Errorf("invalid offset %q: %w", offset, err)
@@ -357,20 +426,4 @@ func parseOffset(offset string) (int, error) {
 		return 0, fmt.Errorf("offset %q out of valid range (-12:00 to +14:00)", offset)
 	}
 	return seconds, nil
-}
-
-// hhmmOffsetError builds the rejection for a sign-prefixed 3-4 digit
-// offset, suggesting the equivalent value in seconds when the digits form
-// a valid ±HHMM reading
-func hhmmOffsetError(offset, digits string) error {
-	hours, _ := strconv.Atoi(digits[:len(digits)-2])
-	minutes, _ := strconv.Atoi(digits[len(digits)-2:])
-	if minutes > 59 {
-		return fmt.Errorf("offset %q looks like HH:MM; offsets are in seconds", offset)
-	}
-	seconds := hours*3600 + minutes*60
-	if offset[0] == '-' {
-		seconds = -seconds
-	}
-	return fmt.Errorf("offset %q looks like HH:MM; offsets are in seconds (use %d for %s)", offset, seconds, FormatUTCOffset(seconds))
 }

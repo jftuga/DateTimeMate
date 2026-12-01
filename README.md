@@ -68,7 +68,10 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * zones can be given in multiple styles:
 * * IANA names such as `America/New_York`, `Asia/Kolkata`, `Australia/Eucla` *(preferred; these are DST aware and case-insensitive)*
 * * abbreviations such as `EST`, `JST`, `pst` *(case-insensitive, fixed offsets)*
+* * UTC offsets as `±HH`, `±HHMM`, or `±HH:MM`, optionally prefixed with `UTC`, such as `+05:30`, `UTC-05:00`, `UTC+1`, or `UTC+5:30` *(a single-digit hour requires the `UTC` prefix; `GMT±` is not supported because IANA's `Etc/GMT+1` means UTC-1)*
 * * UTC offsets in seconds, such as `19800` for UTC+5:30
+* the source may end in the same offset forms: `dtmate tz "09:25 UTC+01:00" America/New_York`
+* a target starting with `-` is read as a flag, so write it as `UTC-05:00` or put `--` before the arguments: `dtmate tz -- "12:00 UTC" -05:00`
 * the source may also be a unix timestamp in seconds or milliseconds, such as `1700265600`
 * pin ambiguous abbreviations with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
 * reformat the result with strftime specifiers: `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York --format "%Y-%m-%d %I:%M %p %Z"`

@@ -48,16 +48,25 @@ func init() {
 // given hint. Any other flag error is returned unchanged.
 func negativeDurationHint(verb, hint string) func(*cobra.Command, error) error {
 	return func(cmd *cobra.Command, err error) error {
-		const marker = "unknown shorthand flag: '"
-		msg := err.Error()
-		if i := strings.Index(msg, marker); i != -1 {
-			c := msg[i+len(marker)]
-			if c >= '0' && c <= '9' {
-				return fmt.Errorf("'%s' does not accept negative durations.\n%s\n", verb, hint)
-			}
+		if isNegativeNumberFlagError(err) {
+			return fmt.Errorf("'%s' does not accept negative durations.\n%s\n", verb, hint)
 		}
 		return err
 	}
+}
+
+// isNegativeNumberFlagError reports whether a pflag error was caused by a
+// negative-looking positional argument (e.g. "-1h" or "-05:00") being
+// parsed as a cluster of shorthand flags
+func isNegativeNumberFlagError(err error) bool {
+	const marker = "unknown shorthand flag: '"
+	msg := err.Error()
+	i := strings.Index(msg, marker)
+	if i == -1 || i+len(marker) >= len(msg) {
+		return false
+	}
+	c := msg[i+len(marker)]
+	return c >= '0' && c <= '9'
 }
 
 func outputDur(from, duration, until, format string, repeat int) {
