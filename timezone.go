@@ -21,9 +21,10 @@ var (
 )
 
 // TimeZoneConverter converts date/times between time zones; ZoneAbbrevs
-// supplies fixed UTC offsets for abbreviations such as EST or JST that are
-// not resolvable as IANA zone names, Aliases maps abbreviations to IANA
-// zone names and takes precedence over every other resolution, and
+// supplies fixed UTC offsets for abbreviations such as EST or JST. Source
+// fields fall back to built-in definitions for missing keys; targets retain
+// IANA/numeric fallback only. Aliases maps abbreviations to IANA zone names
+// and takes precedence over every other resolution, and
 // AllowPre1970 permits conversions of date/times before 1970
 type TimeZoneConverter struct {
 	ZoneAbbrevs  map[string]ZoneDefinition
@@ -175,69 +176,104 @@ func FormatUTCOffset(seconds int) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, seconds/3600, (seconds%3600)/60)
 }
 
-// parseSourceTime parses a date/time string; when the last field names a
-// resolvable time zone or a UTC offset (see parseUTCOffset), the preceding
-// wall clock is interpreted in that zone, otherwise the whole string is
-// parsed as a local date/time, with 10 and 13 digit integers read as unix
-// timestamps. A trailing offset whose wall clock does not parse on its own
-// falls back to parsing the whole string, because layouts such as RFC1123Z
-// ("Mon, 02 Jan 2006 15:04:05 -0700") carry the offset as part of a fixed
-// layout; a wall clock that parses but contradicts the offset never falls
-// back, and the wall clock error is kept if the fallback fails too
-func (c *TimeZoneConverter) parseSourceTime(input string) (time.Time, error) {
-	if idx := strings.LastIndex(input, " "); idx != -1 {
-		token := input[idx+1:]
-		wall := strings.TrimSpace(input[:idx])
-		seconds, shaped, err := parseUTCOffset(token)
+// resolveSourceAbbreviation applies converter policy at every source field:
+// alias, custom definition, then the built-in fixed definition. It never
+// mutates either map and intentionally differs from target resolution.
+func (c *TimeZoneConverter) resolveSourceAbbreviation(token string) (zoneResolution, error) {
+	key := strings.ToUpper(token)
+	if alias, ok := c.Aliases[key]; ok {
+		loc, err := loadIANALocation(alias)
 		if err != nil {
-			return time.Time{}, err
+			return zoneResolution{}, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, key, alias)
 		}
-		var loc *time.Location
-		if shaped {
-			loc = utcOffsetZone(seconds)
-		} else if isZoneName(token) {
-			if resolved, rerr := c.resolveLocation(token); rerr == nil {
-				loc = resolved
-			}
-		}
-		if loc != nil {
-			t, werr := c.parseWallClockIn(input, wall, token, loc)
-			if werr != nil && shaped {
-				if _, perr := parseDateTimeIn(wall, loc); perr != nil {
-					if whole, err := parseDateTimeOrUnix(input); err == nil {
-						return whole, nil
-					}
-				}
-			}
-			return t, werr
-		}
+		return zoneResolution{location: loc, alias: alias}, nil
 	}
-	return parseDateTimeOrUnix(input)
+	if def, ok := c.ZoneAbbrevs[key]; ok {
+		return zoneResolution{location: time.FixedZone(key, def.Offset), definition: def}, nil
+	}
+	return resolveBuiltInAbbreviation(token)
 }
 
-// parseWallClockIn interprets the wall clock preceding a trailing zone
-// token in that zone (including the date stamped onto a bare time of day);
-// relative words and unix timestamps are rejected because they already
-// denote an instant, and a wall clock carrying its own explicit zone or
-// offset must agree with the trailing zone
-func (c *TimeZoneConverter) parseWallClockIn(input, wall, zone string, loc *time.Location) (time.Time, error) {
-	if ConvertRelativeDateToActual(wall) != wall {
-		return time.Time{}, fmt.Errorf("relative date/times cannot carry a time zone: %q", input)
+// sourceSuffix resolves an explicit trailing zone, preserving IANA and numeric
+// support while applying the same abbreviation policy as complete layouts.
+func (c *TimeZoneConverter) sourceSuffix(token string) (sourceZone, *time.Location, error) {
+	zone := sourceZone{token: token}
+	if seconds, shaped, err := parseUTCOffset(token); shaped {
+		zone.kind, zone.offset = sourceNumeric, seconds
+		return zone, utcOffsetZone(seconds), err
 	}
-	if isPureInteger(wall) {
-		if isUnixTimestamp(wall) {
-			return time.Time{}, fmt.Errorf("a unix timestamp cannot carry a time zone: %q", input)
+	if !isZoneName(token) {
+		return zone, nil, nil
+	}
+	key := strings.ToUpper(token)
+	_, alias := c.Aliases[key]
+	_, custom := c.ZoneAbbrevs[key]
+	_, builtin := LoadZoneDefinitions()[key]
+	if alias || custom || builtin {
+		resolved, err := c.resolveSourceAbbreviation(token)
+		zone.kind, zone.definition, zone.alias = sourceAbbreviation, resolved.definition, resolved.alias
+		return zone, resolved.location, err
+	}
+	if loc, err := loadIANALocation(token); err == nil {
+		zone.kind = sourceIANA
+		return zone, loc, nil
+	}
+	return zone, nil, nil
+}
+
+// parseSourceTime keeps the original internal convenience signature.
+func (c *TimeZoneConverter) parseSourceTime(input string) (time.Time, error) {
+	parsed, err := c.parseSourceTimeDetailed(input, false)
+	return parsed.time, err
+}
+
+// parseSourceTimeDetailed first accepts complete zoned layouts, including RFC
+// forms whose wall-clock prefix is not a supported layout. A matched layout's
+// validation failure is final. Other trailing zones interpret a zone-less
+// prefix in that location or reconcile its explicit fields at their instant.
+func (c *TimeZoneConverter) parseSourceTimeDetailed(input string, quiet bool) (parsedDateTime, error) {
+	input = strings.TrimSpace(input)
+	options := parseOptions{resolve: c.resolveSourceAbbreviation, quiet: quiet}
+	var suffix sourceZone
+	var suffixLoc *time.Location
+	idx := strings.LastIndex(input, " ")
+	if idx != -1 {
+		var err error
+		suffix, suffixLoc, err = c.sourceSuffix(input[idx+1:])
+		if err != nil {
+			return parsedDateTime{}, err
 		}
-		return parseIntegerDateTime(wall, loc)
 	}
-	t, err := parseDateTimeIn(wall, loc)
-	if err != nil {
-		return time.Time{}, err
+	// A trailing IANA identifier is not an abbreviation field, even when its
+	// spelling (e.g. Japan) is alphabetic. Explicit dictionary entries win.
+	if suffixLoc == nil || suffix.kind != sourceIANA {
+		if parsed, matched, err := parseCompleteZoned(input, options); matched {
+			return parsed, err
+		}
 	}
-	if sourceHasExplicitZone(wall, t) {
-		return reconcileZones(t, zone, loc)
+	if suffixLoc != nil {
+		wall := strings.TrimSpace(input[:idx])
+		if ConvertRelativeDateToActual(wall) != wall {
+			return parsedDateTime{}, fmt.Errorf("relative date/times cannot carry a time zone: %q", input)
+		}
+		if isPureInteger(wall) && isUnixTimestamp(wall) {
+			return parsedDateTime{}, fmt.Errorf("a unix timestamp cannot carry a time zone: %q", input)
+		}
+		parsed, err := parseDateTimeOrUnixDetailed(wall, suffixLoc, options)
+		if err != nil {
+			return parsedDateTime{}, err
+		}
+		if len(parsed.zones) > 0 {
+			parsed.time, err = reconcileZones(parsed.time, suffix.token, suffixLoc)
+			if err != nil {
+				return parsedDateTime{}, err
+			}
+		}
+		_, suffix.offset = parsed.time.Zone()
+		parsed.zones = append(parsed.zones, suffix)
+		return parsed, nil
 	}
-	return t, nil
+	return parseDateTimeOrUnixDetailed(input, time.Local, options)
 }
 
 // reconcileZones handles a wall clock that carried its own zone or offset
@@ -258,8 +294,8 @@ func reconcileZones(t time.Time, zone string, loc *time.Location) (time.Time, er
 // optionally prefixed with a case-insensitive "UTC", which also permits a
 // single-digit hour ("UTC+1" or "UTC+5:30"); the result is in seconds east
 // of UTC. It is used for trailing source fields, for targets, and for
-// repairing zone tokens that time.Parse fabricated. shaped reports whether
-// the field is offset-shaped at all: a "UTC±" prefix, or a sign followed
+// interpreting numeric tokens in abbreviation layout fields. shaped reports
+// whether the field is offset-shaped at all: a "UTC±" prefix, or a sign followed
 // by 1-4 digits or by a colon-bearing field. A shaped but malformed or
 // out-of-range field errors rather than falling through to parsers that
 // would silently drop or misread it; longer signed digit runs (e.g.

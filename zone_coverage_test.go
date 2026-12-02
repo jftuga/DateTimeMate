@@ -140,6 +140,9 @@ func compareZoneCoverage(observed []zoneObservation, definitions map[string]Zone
 }
 
 func TestReviewedZoneCoverage(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = oldLocal })
 	definitions := LoadZoneDefinitions()
 	observations := make([]zoneObservation, 0, len(reviewed2026Zones))
 	for _, r := range reviewed2026Zones {
@@ -163,12 +166,28 @@ func TestReviewedZoneCoverage(t *testing.T) {
 	if len(report.uncovered)+len(report.unreviewed)+len(report.unloadable)+len(report.removed) != 0 {
 		t.Fatalf("reviewed inventory: %+v", report)
 	}
-	// UnixDate and fallback-layout parsing checks belong to the parsing phase.
-	// This additive phase exercises the existing trailing abbreviation grammar.
+	// Check layout lexing as well as trailing source/target table resolution.
 	converter := NewTimeZoneConverter(TimeZoneConverterWithZoneAbbrevs(definitions))
 	wall := time.Date(2026, 12, 2, 6, 20, 19, 0, time.UTC)
 	for _, r := range reviewed2026Zones {
 		t.Run(fmt.Sprintf("%s/%d", r.spelling, r.offset), func(t *testing.T) {
+			for _, input := range []string{
+				"Wed Dec  2 06:20:19 " + r.spelling + " 2026",
+				"Dec 2 06:20:19 " + r.spelling + " 2026",
+			} {
+				parsed, err := parseDateTimeOrUnix(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				name, offset := parsed.Zone()
+				if name != strings.ToUpper(r.spelling) || offset != r.primary || parsed.Format("2006-01-02 15:04:05") != "2026-12-02 06:20:19" {
+					t.Errorf("%q = %s, want original wall clock and %s offset %d", input, parsed, strings.ToUpper(r.spelling), r.primary)
+				}
+				roundTrip, err := parseDateTimeOrUnix(parsed.Format(time.UnixDate))
+				if err != nil || !roundTrip.Equal(parsed) {
+					t.Errorf("canonical round trip %q: %s, %v", parsed.Format(time.UnixDate), roundTrip, err)
+				}
+			}
 			source := "2026-12-02 06:20:19 " + r.spelling
 			got, err := converter.ConvertTimeZone(source, "UTC")
 			if err != nil {

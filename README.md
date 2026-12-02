@@ -260,13 +260,20 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * * A bare time with a zone suffix in `dtmate tz` (such as `08:30 CET`)
     means that time on the zone's own current day, even when the local
     calendar day differs.
-* **Zone abbreviations inside date/times** (such as `EDT` in
-  `Jan 15 12:00:00 EDT 2026`) are honored when the local time zone defines
-  them; an unrecognized abbreviation is rejected rather than silently read
-  as UTC. For conversions with a trailing source abbreviation or an abbreviation
-  target, use `dtmate tz`, which resolves them through its fixed-offset zone
-  table. This table includes `MSK`, `SAST`, `WIB`, `WITA`, `WIT`, `WAT`,
-  `CAT`, `IDT`, `HDT`, and `ChST` (canonical output: `CHST`).
+* **Zone abbreviations inside supported date/time layouts** use the fixed
+  primary definition in `LoadZoneDefinitions()`, independently of the host's
+  local zone. This includes trailing fields and embedded fields such as
+  `Wed Dec  2 06:20:19 EST 2026`. `CST` means UTC-06:00 even on a Shanghai
+  host; summer `EST` stays UTC-05:00 and winter `EDT` stays UTC-04:00,
+  preserving the input's wall clock and fractional seconds. Output uses
+  uppercase names (`ChST` becomes `CHST`). Unknown names are rejected, even
+  when the local zone recognizes them. The expanded table includes `MSK`,
+  `SAST`, `WIB`, `WITA`, `WIT`, `WAT`, `CAT`, `IDT`, `HDT`, and `CHST`.
+* **Numeric offset plus abbreviation** must agree: `2026-12-02 06:20:19
+  -0500 EST` succeeds, while `+0000 EST`, `+0100 EST`, `-0400 EST`,
+  `+0100 XYZ`, and `+0100 UTC` in that position fail. An explicit offset
+  is never silently changed to match a name. Use a numeric-offset-only
+  input when the abbreviation's primary meaning is not intended.
 * **Slash dates** default to US order, month first: `01/02/2024` is January 2.
 * * Set `DTMATE_DATE_ORDER=DMY` for day/month/year, or `MDY` to silence the
     ambiguity warning; a field greater than 12 (such as `25/12/2024`)
@@ -290,12 +297,24 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Long-form unit names** are case-insensitive (`1 Hour` equals `1 hour`);
   brief units stay case-sensitive because `D` means days while `m` means
   minutes.
-* **Table-resolved abbreviations in `tz`** such as `CET` or `EST` mean
-  their fixed UTC offsets on any date, including out-of-season `IDT`
-  (+03:00) or historical `MSK` (+03:00). Use an IANA name such as
-  `Europe/Paris` (or a `DTMATE_TZ_ALIASES` alias) for DST-aware and
-  historical conversion. Embedded abbreviation parsing still follows the
-  local-zone behavior described above.
+* **Fixed abbreviation arithmetic** keeps the named offset across DST
+  transitions. `IDT` is +03:00 even in winter, and `MSK` is +03:00 even on
+  historical dates. Use an IANA location through `tz` for DST-aware or
+  historical rules.
+* **Converter source policy** applies at every supported abbreviation field:
+  a configured alias, then an explicit `TimeZoneConverter.ZoneAbbrevs` entry,
+  then a built-in definition, otherwise an error. Nil or partial maps use
+  this built-in source fallback without being modified. Target resolution
+  is unchanged: missing custom-map keys use existing IANA/numeric handling,
+  not the new built-in source fallback. Complete RFC1123/RFC822 sources are
+  supported, as are trailing IANA names and numeric zones. Invalid aliases
+  fail; a numeric offset beside an IANA alias must match the IANA offset at
+  the instant supplied by that numeric offset.
+* **Aliases are converter-only.** The CLI reads `DTMATE_TZ_ALIASES` for `tz`;
+  library users supply `TimeZoneConverterWithAliases`. Shared parsing in
+  `diff`, `dur`, and `fmt` ignores that setting and converter custom maps.
+  For another interpretation, use a numeric-offset-only date/time or first
+  convert with `tz` and an IANA location/alias.
 * **Duration range and precision**: durations are computed in integer
   nanoseconds, so integral amounts are exact; fractional amounts carry
   float64 precision (about 15-16 significant digits); totals are limited to
@@ -348,8 +367,8 @@ ambiguity notes.
 `zone_coverage_test.go` keeps the reviewed observations inline, including raw
 `ChST` spelling, representative zones, and independent primary-offset
 expectations. Ordinary tests use this data without enumerating installed
-tzdata. They check table membership and trailing `tz` source/target usage;
-embedded UnixDate parsing remains subject to the current local-zone rules.
+tzdata. They check table membership, UnixDate and no-weekday fallback parsing,
+canonical output round trips, and trailing `tz` source/target usage.
 
 Actual tzdata drift is detected **only when the gated archive test runs**:
 
@@ -374,12 +393,34 @@ Preserve existing primary meanings unless a change is separately approved.
 Removals are logged for review and never automatically remove table entries.
 No test rewrites or approves its own expectations.
 
-For example, the new trailing source spelling works in `tz`:
+For example, ordinary date output now works on a UTC host:
 
 ```console
-$ dtmate tz "2026-12-02 06:20:19 MSK" UTC
+$ dtmate tz "Wed Dec  2 06:20:19 MSK 2026" UTC
 2026-12-02 03:20:19 +0000 UTC
 ```
+
+
+### Parsing compatibility changes from 1.23.0
+
+The expanded table supports the ten modern spellings above in both shared
+parsing and converter source fields. Table definitions now override conflicting
+host-local meanings. Abbreviation locations remain fixed during arithmetic;
+unsupported historical or user-defined names and all numeric/abbreviation
+contradictions, including nonzero offsets, fail. Converter aliases and custom
+definitions now also apply to embedded abbreviation fields. Existing target
+resolution, zone-less local parsing, IANA DST rules, and pre-1970 conversion
+restrictions remain in effect.
+
+Out-of-season EST/EDT can display different wall-clock fields from 1.23.0
+while retaining the same instant: on a New York host, summer `06:20:19 EST`
+previously displayed as `07:20:19 EDT`; it now stays `06:20:19 EST`. A change
+from a conflicting geographical meaning can change the instant: Shanghai's
+local CST (+08:00) is now the table's North American CST (-06:00).
+
+This parsing phase leaves ambiguity diagnostics unchanged. The package warning
+helper and expanded CLI diagnostics are scheduled for the following phase;
+the version remains 1.23.0 until that phase is complete.
 
 ## Command Line Examples
 

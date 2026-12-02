@@ -1,0 +1,208 @@
+package DateTimeMate
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jftuga/DateTimeMate/internal/dtparse"
+)
+
+type sourceZoneKind int
+
+const (
+	sourceAbbreviation sourceZoneKind = iota
+	sourceNumeric
+	sourceIANA
+)
+
+// sourceZone records an explicit input field and the policy actually selected.
+// A definition is copied, never retained as a pointer into a caller-owned map.
+// alias is nonempty only when that field used a configured IANA alias.
+type sourceZone struct {
+	kind       sourceZoneKind
+	token      string
+	offset     int
+	definition ZoneDefinition
+	alias      string
+}
+
+// parsedDateTime retains field order and explicit-zone provenance for later
+// diagnostics and reconciliation. An empty zones slice means zone-less input.
+type parsedDateTime struct {
+	time  time.Time
+	zones []sourceZone
+}
+
+type zoneResolution struct {
+	location   *time.Location
+	definition ZoneDefinition
+	alias      string
+}
+
+type abbreviationResolver func(string) (zoneResolution, error)
+
+// parseOptions selects the source abbreviation policy and permits quiet
+// diagnostic parsing without changing process globals or suppressing errors.
+type parseOptions struct {
+	resolve abbreviationResolver
+	quiet   bool
+}
+
+// resolveBuiltInAbbreviation never consults time.Local or process aliases.
+func resolveBuiltInAbbreviation(token string) (zoneResolution, error) {
+	key := strings.ToUpper(token)
+	if def, ok := LoadZoneDefinitions()[key]; ok {
+		return zoneResolution{location: time.FixedZone(key, def.Offset), definition: def}, nil
+	}
+	return zoneResolution{}, fmt.Errorf("zone abbreviation %q is not resolvable in this input position", token)
+}
+
+// resolveParsedZones resolves neutral wall-clock components only after all
+// literal fields have been retained. Numeric fields establish an instant;
+// abbreviations/aliases must agree at that instant, including UTC at zero.
+func resolveParsedZones(raw dtparse.Result, options parseOptions) (parsedDateTime, error) {
+	resolver := options.resolve
+	if resolver == nil {
+		resolver = resolveBuiltInAbbreviation
+	}
+	var zones []sourceZone
+	var locations []*time.Location
+	numericIndex := -1
+	for _, field := range raw.Fields {
+		zone := sourceZone{token: field.Token}
+		var loc *time.Location
+		if field.Numeric {
+			zone.kind, zone.offset = sourceNumeric, field.Offset
+			loc = time.FixedZone("", field.Offset)
+			if field.Offset == 0 {
+				loc = time.UTC
+			}
+			if field.Layout == "MST" {
+				offset, _, err := parseUTCOffset(field.Token)
+				if err != nil {
+					return parsedDateTime{}, err
+				}
+				zone.offset = offset
+				loc = time.FixedZone(field.Token, offset)
+			}
+		} else {
+			resolution, err := resolver(field.Token)
+			if err != nil {
+				return parsedDateTime{}, err
+			}
+			zone.kind, zone.definition, zone.alias = sourceAbbreviation, resolution.definition, resolution.alias
+			loc = resolution.location
+		}
+		if zone.kind == sourceNumeric && numericIndex < 0 {
+			numericIndex = len(zones)
+		}
+		zones = append(zones, zone)
+		locations = append(locations, loc)
+	}
+	if len(zones) == 0 {
+		return parsedDateTime{}, fmt.Errorf("zoned layout has no zone fields")
+	}
+	first := 0
+	if numericIndex >= 0 {
+		first = numericIndex
+	}
+	wall := raw.Time
+	parsed := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), locations[first])
+	// Numeric fields take precedence only in establishing the instant, never in
+	// overriding a contradictory definition. The last agreeing field supplies
+	// the display location, preserving canonical abbreviation output.
+	for i := range zones {
+		reconciled, err := reconcileZones(parsed, zones[i].token, locations[i])
+		if err != nil {
+			return parsedDateTime{}, err
+		}
+		parsed = reconciled
+		_, zones[i].offset = parsed.Zone()
+	}
+	return parsedDateTime{time: parsed, zones: zones}, nil
+}
+
+// parseStrictZoned tries the common zoned layouts using neutral parsing and
+// returns matched for terminal validation failures as well as successes.
+func parseStrictZoned(source string, options parseOptions) (parsedDateTime, bool, error) {
+	for _, layout := range zonedLayouts {
+		raw, matched, err := dtparse.ParseZonedLayout(layout, source)
+		if matched {
+			if err != nil {
+				return parsedDateTime{}, true, err
+			}
+			parsed, err := resolveParsedZones(raw, options)
+			return parsed, true, err
+		}
+		if outOfRangeParseError(err) {
+			return parsedDateTime{}, true, fmt.Errorf("invalid date/time %q: %v", source, err)
+		}
+	}
+	return parsedDateTime{}, false, nil
+}
+
+// parseCompleteZoned also considers fallback zoned layouts before a converter
+// splits a suffix. A failed matched layout never falls through to that split.
+func parseCompleteZoned(source string, options parseOptions) (parsedDateTime, bool, error) {
+	if parsed, matched, err := parseStrictZoned(source, options); matched {
+		return parsed, true, err
+	}
+	raw, matched, err := dtparse.ParseZoned(source)
+	if !matched || err != nil {
+		return parsedDateTime{}, matched, err
+	}
+	parsed, err := resolveParsedZones(raw, options)
+	return parsed, true, err
+}
+
+// parseDateTimeDetailed is the shared four-layer parser. Only zone-less input
+// uses loc; strict and fallback zoned layouts use the same provenance resolver.
+func parseDateTimeDetailed(source string, loc *time.Location, options parseOptions) (parsedDateTime, error) {
+	for _, layout := range wallClockLayouts {
+		t, err := time.ParseInLocation(layout, source, loc)
+		if err == nil {
+			return parsedDateTime{time: t}, nil
+		}
+		if outOfRangeParseError(err) {
+			return parsedDateTime{}, fmt.Errorf("invalid date/time %q: %v", source, err)
+		}
+	}
+	if parsed, matched, err := parseStrictZoned(source, options); matched {
+		return parsed, err
+	}
+	if t, claimed, err := parseSlashDate(source, loc, options.quiet); claimed {
+		return parsedDateTime{time: t}, err
+	}
+	raw, err := dtparse.ParseDetailed(source, loc)
+	if err != nil {
+		return parsedDateTime{}, err
+	}
+	if raw.Kind == dtparse.KindZoned {
+		return resolveParsedZones(raw, options)
+	}
+	return parsedDateTime{time: raw.Time}, nil
+}
+
+// parseDateTimeOrUnixDetailed shares normalization, integer and relative-date
+// handling with every library operation and retains metadata for diagnostics.
+func parseDateTimeOrUnixDetailed(source string, loc *time.Location, options parseOptions) (parsedDateTime, error) {
+	source = strings.TrimSpace(source)
+	if source == "" {
+		return parsedDateTime{}, ErrEmptyInput
+	}
+	if isPureInteger(source) {
+		if strings.HasPrefix(source, "-") {
+			return parsedDateTime{}, fmt.Errorf("timestamps can't be negative: %v", source)
+		}
+		var t time.Time
+		var err error
+		if isUnixTimestamp(source) {
+			t, err = unixStringToTime(source)
+		} else {
+			t, err = parseIntegerDateTime(source, loc)
+		}
+		return parsedDateTime{time: t}, err
+	}
+	return parseDateTimeDetailed(ConvertRelativeDateToActual(source), loc, options)
+}
