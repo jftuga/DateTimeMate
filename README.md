@@ -263,8 +263,10 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Zone abbreviations inside date/times** (such as `EDT` in
   `Jan 15 12:00:00 EDT 2026`) are honored when the local time zone defines
   them; an unrecognized abbreviation is rejected rather than silently read
-  as UTC. For arbitrary zone conversions, use `dtmate tz`, which resolves
-  abbreviations through its own zone table.
+  as UTC. For conversions with a trailing source abbreviation or an abbreviation
+  target, use `dtmate tz`, which resolves them through its fixed-offset zone
+  table. This table includes `MSK`, `SAST`, `WIB`, `WITA`, `WIT`, `WAT`,
+  `CAT`, `IDT`, `HDT`, and `ChST` (canonical output: `CHST`).
 * **Slash dates** default to US order, month first: `01/02/2024` is January 2.
 * * Set `DTMATE_DATE_ORDER=DMY` for day/month/year, or `MDY` to silence the
     ambiguity warning; a field greater than 12 (such as `25/12/2024`)
@@ -288,9 +290,12 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Long-form unit names** are case-insensitive (`1 Hour` equals `1 hour`);
   brief units stay case-sensitive because `D` means days while `m` means
   minutes.
-* **Zone abbreviations** such as `CET` or `EST` always mean their fixed UTC
-  offsets, on any date; use an IANA name such as `Europe/Paris` (or a
-  `DTMATE_TZ_ALIASES` alias) for DST-aware conversion.
+* **Table-resolved abbreviations in `tz`** such as `CET` or `EST` mean
+  their fixed UTC offsets on any date, including out-of-season `IDT`
+  (+03:00) or historical `MSK` (+03:00). Use an IANA name such as
+  `Europe/Paris` (or a `DTMATE_TZ_ALIASES` alias) for DST-aware and
+  historical conversion. Embedded abbreviation parsing still follows the
+  local-zone behavior described above.
 * **Duration range and precision**: durations are computed in integer
   nanoseconds, so integral amounts are exact; fractional amounts carry
   float64 precision (about 15-16 significant digits); totals are limited to
@@ -302,6 +307,79 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Repeat and until**: `-r` is capped at 1,000,000 results, and `-u` must
   lie in the direction of travel (after the start when adding, before it
   when subtracting).
+
+### Abbreviation table coverage and provenance
+
+The table covers the alphabetic spellings printed by the reviewed Go 1.27.4
+`zoneinfo.zip` across all 597 names in `ianaZoneNames`, for every interval
+intersecting `[2026-01-01T00:00:00Z, 2027-01-01T00:00:00Z)`. That inventory
+contains 48 spellings and 54 spelling/offset pairs. Its archive SHA-256 is
+`b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779`.
+This is a bounded table-coverage promise, not a promise to recognize every
+historical or user-defined abbreviation or every spelling in every parser
+position. Numeric tzdata names such as `+03` use numeric-offset parsing.
+
+The ten additions retain these fixed primary meanings. Existing definitions
+and ambiguity notes are unchanged. Descriptions and offsets were checked
+against the linked IANA tzdb source files on 2026-12-02:
+
+| Spelling / table key | Fixed offset | Meaning | Representative zone / provenance |
+|---|---|---|---|
+| MSK | +03:00 | Moscow Time | Europe/Moscow; [europe](https://data.iana.org/time-zones/tzdb-2026b/europe) |
+| SAST | +02:00 | South Africa Standard Time | Africa/Johannesburg; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| WIB | +07:00 | Western Indonesia Time | Asia/Jakarta; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WITA | +08:00 | Central Indonesia Time | Asia/Makassar; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WIT | +09:00 | Eastern Indonesia Time | Asia/Jayapura; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WAT | +01:00 | West Africa Time | Africa/Lagos; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| CAT | +02:00 | Central Africa Time | Africa/Maputo; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| IDT | +03:00 | Israel Daylight Time | Asia/Jerusalem, `I%sT` with the Zion daylight rule; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| HDT | -09:00 | Hawaii-Aleutian Daylight Time | America/Adak, `H%sT` with the US daylight rule; [northamerica](https://data.iana.org/time-zones/tzdb/northamerica) |
+| ChST / CHST | +10:00 | Chamorro Standard Time | Pacific/Guam; [australasia](https://data.iana.org/time-zones/tzdb/australasia) |
+
+No additional geographical ambiguity meaning was established for these ten
+entries by this review, so they have empty ambiguity notes. This does not
+prove global uniqueness. IANA documents historical offset changes for names
+such as MSK and SAST (including the historical South Africa Summer Time
+label); those do not make fixed abbreviations follow historical rules.
+The reviewed alternate offsets for CDT, CST, IST, and PST are explicitly
+marked in the test table and retain the existing primary definitions and
+ambiguity notes.
+
+`zone_coverage_test.go` keeps the reviewed observations inline, including raw
+`ChST` spelling, representative zones, and independent primary-offset
+expectations. Ordinary tests use this data without enumerating installed
+tzdata. They check table membership and trailing `tz` source/target usage;
+embedded UnixDate parsing remains subject to the current local-zone rules.
+
+Actual tzdata drift is detected **only when the gated archive test runs**:
+
+```sh
+DTMATE_TZDATA_ARCHIVE="$(go env GOROOT)/lib/time/zoneinfo.zip" \
+  go test -count=1 -run '^TestZoneCoverageArchive$' -v .
+```
+
+Run it after a Go toolchain or tzdata update, a deliberate inventory-window
+change, or a `zone_names.go` regeneration. The test reads the selected ZIP
+entries directly with `time.LoadLocationFromTZData`, walks all intersecting
+zone intervals, and logs the archive path, hash, window, zone count, and
+numeric-name interval count. It skips when `DTMATE_TZDATA_ARCHIVE` is unset;
+a bad path or unreadable/invalid archive fails explicitly.
+
+Review failures against authoritative timezone sources. Add a missing
+definition only after choosing its primary meaning; record new raw
+spelling/offset pairs, representative zones, independent primary expectations,
+and explicit alternate markers in `reviewed2026Zones`. Update the provenance
+and archive hash here and in the test comment when accepting a new inventory.
+Preserve existing primary meanings unless a change is separately approved.
+Removals are logged for review and never automatically remove table entries.
+No test rewrites or approves its own expectations.
+
+For example, the new trailing source spelling works in `tz`:
+
+```console
+$ dtmate tz "2026-12-02 06:20:19 MSK" UTC
+2026-12-02 03:20:19 +0000 UTC
+```
 
 ## Command Line Examples
 
