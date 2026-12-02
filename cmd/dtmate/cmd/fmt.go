@@ -99,6 +99,7 @@ func reformat(source, outputFormat string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	printSourceZoneWarnings(source)
 	if optRootNoNewline {
 		fmt.Print(result)
 	} else {

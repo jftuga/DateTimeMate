@@ -73,7 +73,7 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * the source may end in the same offset forms: `dtmate tz "09:25 UTC+01:00" America/New_York`
 * a target starting with `-` is read as a flag, so write it as `UTC-05:00` or put `--` before the arguments: `dtmate tz -- "12:00 UTC" -05:00`
 * the source may also be a unix timestamp in seconds or milliseconds, such as `1700265600`
-* pin ambiguous abbreviations with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
+* pin ambiguous abbreviations for `tz` only with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
 * reformat the result with strftime specifiers: `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York --format "%Y-%m-%d %I:%M %p %Z"`
 * * output: `2024-01-15 07:00 AM EST`
 * list all supported abbreviations: `dtmate tz --list-zones`
@@ -194,6 +194,27 @@ fmt.Println(result.Format("2006-01-02 15:04:05 MST")) // 2024-07-15 15:00:00 IDT
 ```
 </details>
 
+
+<details>
+<summary>Example 7 - collect zone ambiguity warnings after success</summary>
+
+```go
+source := "Wed Dec  2 06:20:19 EST 2026"
+formatted, err := DateTimeMate.Reformat(source, "%Y-%m-%dT%H:%M:%S %z %Z")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(formatted) // 2026-12-02T06:20:19 -0500 EST
+for _, warning := range DateTimeMate.ZoneAmbiguityWarnings(source) {
+    fmt.Fprintln(os.Stderr, "warning:", warning)
+}
+```
+
+The helper itself does not print. Its alias hint applies only to the `tz`
+CLI. After a successful `ConvertTimeZone`, use that converter's
+`Warnings(source, target)` method to honor its aliases and custom definitions.
+
+</details>
 
 See also the [example](cmd/example/main.go) program.
 
@@ -327,6 +348,48 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
   lie in the direction of travel (after the start when adding, before it
   when subtracting).
 
+### Zone ambiguity warnings
+
+After a successful operation, `diff`, `dur`, `fmt`, and `tz` print
+`warning: <message>` to stderr for explicitly supplied ambiguous abbreviations.
+Each distinct warning appears once. `diff` considers start then end, including
+stdin input; `dur` considers from then until, without repeating warnings per
+output row; `fmt` considers its source; `tz` reports its target first, then
+source fields. The whole operation must succeed, including optional conversion,
+all duration iterations, and formatting. `fmt --list` does not warn.
+
+Numeric-offset-only input, Unix timestamps, relative words, zone-less input,
+and IANA zones do not generate these warnings merely because the resulting
+zone name is EST or another ambiguous name. An explicit ambiguous abbreviation
+still warns beside an agreeing numeric offset. Converter warnings describe the
+actual chosen custom or built-in definition; a field resolved through an
+alias does not warn.
+
+`ZoneAmbiguityWarnings(source)` is the library's opt-in helper for shared
+parsing (`Reformat`, diff, and dur). `TimeZoneConverter.Warnings(source, target)`
+uses that converter's source and target policies. Both helpers are quiet,
+return distinct warnings in the order above, and return nil when parsing or
+conversion fails or there are no warnings. **Check the operation's error
+first:** a nil warning list is not a validity check. Quiet parsing does not
+repeat the separate slash-date order warning.
+
+The retained `; set DTMATE_TZ_ALIASES=...` hint applies **only to `tz`**.
+It does not override shared parsing or `ZoneAmbiguityWarnings`. For a different
+interpretation in diff/dur/fmt, supply a numeric-offset-only date/time or first
+convert with `tz` using an IANA location or alias. Website adoption is a
+separate downstream change; these library and CLI changes do not update it.
+
+For example, on a UTC host:
+
+```console
+$ dtmate fmt "Wed Dec  2 06:20:19 EST 2026" "%Y-%m-%dT%H:%M:%S %z %Z"
+warning: EST is ambiguous: using Eastern Standard Time (North America) (UTC-05:00), not Australian Eastern Standard Time (UTC+10); set DTMATE_TZ_ALIASES="EST=<IANA zone>" to override
+2026-12-02T06:20:19 -0500 EST
+```
+
+The warning is stderr; the formatted date/time is stdout. Existing slash-date
+and other non-zone diagnostics retain their own behavior, including on failure.
+
 ### Abbreviation table coverage and provenance
 
 The table covers the alphabetic spellings printed by the reviewed Go 1.27.4
@@ -418,9 +481,11 @@ previously displayed as `07:20:19 EDT`; it now stays `06:20:19 EST`. A change
 from a conflicting geographical meaning can change the instant: Shanghai's
 local CST (+08:00) is now the table's North American CST (-06:00).
 
-This parsing phase leaves ambiguity diagnostics unchanged. The package warning
-helper and expanded CLI diagnostics are scheduled for the following phase;
-the version remains 1.23.0 until that phase is complete.
+Version 1.24.0 adds ambiguity diagnostics on stderr for successful `diff`,
+`dur`, and `fmt` operations, and for embedded source fields in `tz`. In
+particular, `fmt` now emits zone warnings where 1.23.0 emitted none. Stdout,
+exit codes, and no-newline output are preserved. Library operations do not
+print these new diagnostics automatically; warning collection is opt-in.
 
 ## Command Line Examples
 

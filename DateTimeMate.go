@@ -20,7 +20,7 @@ var ReadmeMd string
 
 const (
 	ModName    string = "DateTimeMate"
-	ModVersion string = "1.23.0"
+	ModVersion string = "1.24.0"
 	ModUrl     string = "https://github.com/jftuga/DateTimeMate"
 )
 
