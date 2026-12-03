@@ -58,6 +58,24 @@ func resolveBuiltInAbbreviation(token string) (zoneResolution, error) {
 	return zoneResolution{}, fmt.Errorf("zone abbreviation %q is not resolvable in this input position", token)
 }
 
+// zoneAliases is the source policy of shared parsing (Reformat, Diff, Dur):
+// a caller-supplied alias to an IANA zone, then the built-in fixed definition.
+// A nil map is exactly the built-in policy.
+type zoneAliases map[string]string
+
+// resolve applies the alias first and never mutates the map.
+func (aliases zoneAliases) resolve(token string) (zoneResolution, error) {
+	if resolved, ok, err := lookupAlias(aliases, token); ok {
+		return resolved, err
+	}
+	return resolveBuiltInAbbreviation(token)
+}
+
+// sharedParseOptions selects the shared-parsing source policy for aliases.
+func sharedParseOptions(aliases map[string]string, quiet bool) parseOptions {
+	return parseOptions{resolve: zoneAliases(aliases).resolve, quiet: quiet}
+}
+
 // resolveParsedZones resolves neutral wall-clock components only after all
 // literal fields have been retained. Numeric fields establish an instant;
 // abbreviations/aliases must agree at that instant, including UTC at zero.

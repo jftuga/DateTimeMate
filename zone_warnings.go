@@ -9,16 +9,21 @@ import (
 
 // ZoneAmbiguityWarnings returns distinct warnings for explicit ambiguous zone
 // abbreviations, in input field order, using the same grammar and built-in
-// definitions as Reformat, Diff, and Dur. It returns nil for invalid input or
-// when no warning applies, and never prints diagnostics. Check the operation's
-// error first: an empty warning list is not a validity check.
-//
-// The retained DTMATE_TZ_ALIASES hint applies only to the tz CLI. This function
-// ignores that setting and converter custom maps. For another interpretation
-// in shared parsing, supply a numeric-offset-only date/time or first convert
-// with a TimeZoneConverter configured with an IANA zone or alias.
+// definitions as Reformat, Diff, and Dur without aliases. It returns nil for
+// invalid input or when no warning applies, and never prints diagnostics.
+// Check the operation's error first: an empty warning list is not a validity
+// check.
 func ZoneAmbiguityWarnings(source string) []string {
-	parsed, err := parseDateTimeOrUnixDetailed(source, time.Local, parseOptions{quiet: true})
+	return ZoneAmbiguityWarningsWithAliases(source, nil)
+}
+
+// ZoneAmbiguityWarningsWithAliases is ZoneAmbiguityWarnings for an operation
+// that was given the same aliases (ReformatWithAliases, DiffWithAliases,
+// DurWithAliases): an abbreviation resolved through an alias does not warn.
+// Each warning's hint names ZoneAliasesEnvVar, which the CLI reads for every
+// command; library callers pass the equivalent map instead.
+func ZoneAmbiguityWarningsWithAliases(source string, aliases map[string]string) []string {
+	parsed, err := parseDateTimeOrUnixDetailed(source, time.Local, sharedParseOptions(aliases, true))
 	if err != nil {
 		return nil
 	}

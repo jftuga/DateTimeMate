@@ -60,14 +60,9 @@ func negativeOffsetHint(cmd *cobra.Command, err error) error {
 }
 
 func newTimeZoneConverter() *DateTimeMate.TimeZoneConverter {
-	aliases, err := DateTimeMate.ParseZoneAliases(os.Getenv(DateTimeMate.ZoneAliasesEnvVar))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", DateTimeMate.ZoneAliasesEnvVar, err)
-		os.Exit(1)
-	}
 	return DateTimeMate.NewTimeZoneConverter(
 		DateTimeMate.TimeZoneConverterWithZoneAbbrevs(DateTimeMate.LoadZoneDefinitions()),
-		DateTimeMate.TimeZoneConverterWithAliases(aliases),
+		DateTimeMate.TimeZoneConverterWithAliases(zoneAliasesFromEnv()),
 		DateTimeMate.TimeZoneConverterWithAllowPre1970(optTzForce))
 }
 
@@ -125,8 +120,11 @@ func listZones() {
 	fmt.Println("IANA zone names such as America/New_York or Asia/Kolkata are also supported")
 	fmt.Println("and preferred: unlike the fixed offsets above, they are DST aware.")
 	fmt.Println("List them with: dtmate tz --list-iana")
-	fmt.Printf("Override an ambiguous abbreviation for tz only with the %s environment\n", DateTimeMate.ZoneAliasesEnvVar)
-	fmt.Printf("variable, e.g. %s=\"IST=Asia/Jerusalem|CST=Asia/Shanghai\"\n", DateTimeMate.ZoneAliasesEnvVar)
+	fmt.Println("Map abbreviations to IANA zones for diff, dur, fmt, and tz with the")
+	fmt.Printf("%s environment variable, for example:\n", DateTimeMate.ZoneAliasesEnvVar)
+	fmt.Printf("  %s=\"IST=Asia/Jerusalem|CST=Asia/Shanghai\"\n", DateTimeMate.ZoneAliasesEnvVar)
+	fmt.Println("An aliased abbreviation follows that zone's DST rules instead of the")
+	fmt.Println("fixed offset above and does not warn.")
 }
 
 // listIANAZones prints each IANA zone name with the UTC offset and

@@ -94,12 +94,13 @@ func listConversionsSpecifiers() {
 }
 
 func reformat(source, outputFormat string) {
-	result, err := DateTimeMate.Reformat(source, outputFormat)
+	aliases := zoneAliasesFromEnv()
+	result, err := DateTimeMate.ReformatWithAliases(source, outputFormat, aliases)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	printSourceZoneWarnings(source)
+	printSourceZoneWarnings(aliases, source)
 	if optRootNoNewline {
 		fmt.Print(result)
 	} else {

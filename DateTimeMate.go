@@ -20,7 +20,7 @@ var ReadmeMd string
 
 const (
 	ModName    string = "DateTimeMate"
-	ModVersion string = "1.24.0"
+	ModVersion string = "1.25.0"
 	ModUrl     string = "https://github.com/jftuga/DateTimeMate"
 )
 
@@ -246,7 +246,17 @@ func parseDateTimeIn(source string, loc *time.Location) (time.Time, error) {
 //   - The source date cannot be parsed
 //   - The time parser initialization fails
 func Reformat(source string, outputFormat string) (string, error) {
-	t, err := parseDateTimeOrUnix(strings.TrimSpace(source))
+	return ReformatWithAliases(source, outputFormat, nil)
+}
+
+// ReformatWithAliases is Reformat with abbreviation overrides: each key of
+// aliases (an uppercase abbreviation such as "EST") maps to an IANA zone name
+// and takes precedence over the built-in fixed definition. Input tokens match
+// keys case-insensitively. An aliased abbreviation follows that zone's DST
+// rules. Build the map with ParseZoneAliases, which uppercases keys and
+// validates zones; a nil map behaves exactly like Reformat.
+func ReformatWithAliases(source string, outputFormat string, aliases map[string]string) (string, error) {
+	t, err := parseDateTimeOrUnix(strings.TrimSpace(source), aliases)
 	if err != nil {
 		return "", err
 	}
@@ -353,8 +363,9 @@ func parseIntegerDateTime(source string, loc *time.Location) (time.Time, error) 
 // are rejected because timestamps can't be negative, other integers are
 // parsed as compact date/times, and anything else is converted from a
 // relative date and parsed as a date/time; empty input is rejected because
-// the lenient fallback parsers silently read it as the current time
-func parseDateTimeOrUnix(source string) (time.Time, error) {
-	parsed, err := parseDateTimeOrUnixDetailed(source, time.Local, parseOptions{})
+// the lenient fallback parsers silently read it as the current time; explicit
+// abbreviations resolve through aliases first, then the built-in table
+func parseDateTimeOrUnix(source string, aliases map[string]string) (time.Time, error) {
+	parsed, err := parseDateTimeOrUnixDetailed(source, time.Local, sharedParseOptions(aliases, false))
 	return parsed.time, err
 }

@@ -116,7 +116,8 @@ func outputDiff(start, end string, brief bool) {
 		fmt.Fprintln(os.Stderr, "-d/--decimals requires -c/--conv")
 		os.Exit(1)
 	}
-	diff := DateTimeMate.NewDiff(DateTimeMate.DiffWithStart(start), DateTimeMate.DiffWithEnd(end), DateTimeMate.DiffWithBrief(brief), DateTimeMate.DiffWithAbsolute(optDiffAbsolute))
+	aliases := zoneAliasesFromEnv()
+	diff := DateTimeMate.NewDiff(DateTimeMate.DiffWithStart(start), DateTimeMate.DiffWithEnd(end), DateTimeMate.DiffWithBrief(brief), DateTimeMate.DiffWithAbsolute(optDiffAbsolute), DateTimeMate.DiffWithAliases(aliases))
 	result, duration, err := diff.CalculateDiff()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -128,7 +129,7 @@ func outputDiff(start, end string, brief bool) {
 		// uses 365-day years while conv uses 365.25
 		result = convDuration(fmt.Sprintf("%d nanoseconds", duration.Nanoseconds()), optDiffConv, optDiffBrief, optDiffDecimals)
 	}
-	printSourceZoneWarnings(start, end)
+	printSourceZoneWarnings(aliases, start, end)
 	if optRootNoNewline {
 		fmt.Print(result)
 	} else {

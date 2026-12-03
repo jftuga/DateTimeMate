@@ -70,12 +70,14 @@ func isNegativeNumberFlagError(err error) bool {
 }
 
 func outputDur(from, duration, until, format string, repeat int) {
+	aliases := zoneAliasesFromEnv()
 	dur := DateTimeMate.NewDur(
 		DateTimeMate.DurWithFrom(from),
 		DateTimeMate.DurWithDur(duration),
 		DateTimeMate.DurWithUntil(until),
 		DateTimeMate.DurWithRepeat(repeat),
-		DateTimeMate.DurWithOutputFormat(format))
+		DateTimeMate.DurWithOutputFormat(format),
+		DateTimeMate.DurWithAliases(aliases))
 
 	var allResults []string
 	var err error
@@ -89,7 +91,7 @@ func outputDur(from, duration, until, format string, repeat int) {
 		os.Exit(1)
 	}
 
-	printSourceZoneWarnings(from, until)
+	printSourceZoneWarnings(aliases, from, until)
 	delim := "\n"
 	if optRootNoNewline {
 		delim = ","

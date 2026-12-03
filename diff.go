@@ -6,11 +6,14 @@ import (
 	"time"
 )
 
+// Diff computes the difference between two date/times; Aliases maps
+// abbreviations to IANA zone names (see DiffWithAliases)
 type Diff struct {
 	Start    string
 	End      string
 	Brief    bool
 	Absolute bool
+	Aliases  map[string]string
 }
 
 type OptionsDiff func(*Diff)
@@ -49,6 +52,16 @@ func DiffWithAbsolute(absolute bool) OptionsDiff {
 	}
 }
 
+// DiffWithAliases resolves the abbreviations in Start and End through
+// aliases (abbreviation to IANA zone, as returned by ParseZoneAliases) before
+// the built-in fixed definitions; an aliased abbreviation follows that zone's
+// DST rules
+func DiffWithAliases(aliases map[string]string) OptionsDiff {
+	return func(opt *Diff) {
+		opt.Aliases = aliases
+	}
+}
+
 func (diff *Diff) String() string {
 	return fmt.Sprintf("Start:%v End:%v Brief:%v Absolute:%v", diff.Start, diff.End, diff.Brief, diff.Absolute)
 }
@@ -58,11 +71,11 @@ func (diff *Diff) String() string {
 // same shared chain used by every other sub-command (parseDateTimeOrUnix)
 // when Absolute is set, both the formatted string and the returned duration are non-negative
 func (diff *Diff) CalculateDiff() (string, time.Duration, error) {
-	start, err := parseDateTimeOrUnix(diff.Start)
+	start, err := parseDateTimeOrUnix(diff.Start, diff.Aliases)
 	if err != nil {
 		return "", 0, err
 	}
-	end, err := parseDateTimeOrUnix(diff.End)
+	end, err := parseDateTimeOrUnix(diff.End, diff.Aliases)
 	if err != nil {
 		return "", 0, err
 	}
