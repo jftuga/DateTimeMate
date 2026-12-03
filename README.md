@@ -73,7 +73,7 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * the source may end in the same offset forms: `dtmate tz "09:25 UTC+01:00" America/New_York`
 * a target starting with `-` is read as a flag, so write it as `UTC-05:00` or put `--` before the arguments: `dtmate tz -- "12:00 UTC" -05:00`
 * the source may also be a unix timestamp in seconds or milliseconds, such as `1700265600`
-* pin ambiguous abbreviations with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
+* pin ambiguous abbreviations for `tz` only with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
 * reformat the result with strftime specifiers: `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York --format "%Y-%m-%d %I:%M %p %Z"`
 * * output: `2024-01-15 07:00 AM EST`
 * list all supported abbreviations: `dtmate tz --list-zones`
@@ -195,6 +195,27 @@ fmt.Println(result.Format("2006-01-02 15:04:05 MST")) // 2024-07-15 15:00:00 IDT
 </details>
 
 
+<details>
+<summary>Example 7 - collect zone ambiguity warnings after success</summary>
+
+```go
+source := "Wed Dec  2 06:20:19 EST 2026"
+formatted, err := DateTimeMate.Reformat(source, "%Y-%m-%dT%H:%M:%S %z %Z")
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(formatted) // 2026-12-02T06:20:19 -0500 EST
+for _, warning := range DateTimeMate.ZoneAmbiguityWarnings(source) {
+    fmt.Fprintln(os.Stderr, "warning:", warning)
+}
+```
+
+The helper itself does not print. Its alias hint applies only to the `tz`
+CLI. After a successful `ConvertTimeZone`, use that converter's
+`Warnings(source, target)` method to honor its aliases and custom definitions.
+
+</details>
+
 See also the [example](cmd/example/main.go) program.
 
 
@@ -260,11 +281,20 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * * A bare time with a zone suffix in `dtmate tz` (such as `08:30 CET`)
     means that time on the zone's own current day, even when the local
     calendar day differs.
-* **Zone abbreviations inside date/times** (such as `EDT` in
-  `Jan 15 12:00:00 EDT 2026`) are honored when the local time zone defines
-  them; an unrecognized abbreviation is rejected rather than silently read
-  as UTC. For arbitrary zone conversions, use `dtmate tz`, which resolves
-  abbreviations through its own zone table.
+* **Zone abbreviations inside supported date/time layouts** use the fixed
+  primary definition in `LoadZoneDefinitions()`, independently of the host's
+  local zone. This includes trailing fields and embedded fields such as
+  `Wed Dec  2 06:20:19 EST 2026`. `CST` means UTC-06:00 even on a Shanghai
+  host; summer `EST` stays UTC-05:00 and winter `EDT` stays UTC-04:00,
+  preserving the input's wall clock and fractional seconds. Output uses
+  uppercase names (`ChST` becomes `CHST`). Unknown names are rejected, even
+  when the local zone recognizes them. The expanded table includes `MSK`,
+  `SAST`, `WIB`, `WITA`, `WIT`, `WAT`, `CAT`, `IDT`, `HDT`, and `CHST`.
+* **Numeric offset plus abbreviation** must agree: `2026-12-02 06:20:19
+  -0500 EST` succeeds, while `+0000 EST`, `+0100 EST`, `-0400 EST`,
+  `+0100 XYZ`, and `+0100 UTC` in that position fail. An explicit offset
+  is never silently changed to match a name. Use a numeric-offset-only
+  input when the abbreviation's primary meaning is not intended.
 * **Slash dates** default to US order, month first: `01/02/2024` is January 2.
 * * Set `DTMATE_DATE_ORDER=DMY` for day/month/year, or `MDY` to silence the
     ambiguity warning; a field greater than 12 (such as `25/12/2024`)
@@ -288,9 +318,24 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Long-form unit names** are case-insensitive (`1 Hour` equals `1 hour`);
   brief units stay case-sensitive because `D` means days while `m` means
   minutes.
-* **Zone abbreviations** such as `CET` or `EST` always mean their fixed UTC
-  offsets, on any date; use an IANA name such as `Europe/Paris` (or a
-  `DTMATE_TZ_ALIASES` alias) for DST-aware conversion.
+* **Fixed abbreviation arithmetic** keeps the named offset across DST
+  transitions. `IDT` is +03:00 even in winter, and `MSK` is +03:00 even on
+  historical dates. Use an IANA location through `tz` for DST-aware or
+  historical rules.
+* **Converter source policy** applies at every supported abbreviation field:
+  a configured alias, then an explicit `TimeZoneConverter.ZoneAbbrevs` entry,
+  then a built-in definition, otherwise an error. Nil or partial maps use
+  this built-in source fallback without being modified. Target resolution
+  is unchanged: missing custom-map keys use existing IANA/numeric handling,
+  not the new built-in source fallback. Complete RFC1123/RFC822 sources are
+  supported, as are trailing IANA names and numeric zones. Invalid aliases
+  fail; a numeric offset beside an IANA alias must match the IANA offset at
+  the instant supplied by that numeric offset.
+* **Aliases are converter-only.** The CLI reads `DTMATE_TZ_ALIASES` for `tz`;
+  library users supply `TimeZoneConverterWithAliases`. Shared parsing in
+  `diff`, `dur`, and `fmt` ignores that setting and converter custom maps.
+  For another interpretation, use a numeric-offset-only date/time or first
+  convert with `tz` and an IANA location/alias.
 * **Duration range and precision**: durations are computed in integer
   nanoseconds, so integral amounts are exact; fractional amounts carry
   float64 precision (about 15-16 significant digits); totals are limited to
@@ -302,6 +347,145 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Repeat and until**: `-r` is capped at 1,000,000 results, and `-u` must
   lie in the direction of travel (after the start when adding, before it
   when subtracting).
+
+### Zone ambiguity warnings
+
+After a successful operation, `diff`, `dur`, `fmt`, and `tz` print
+`warning: <message>` to stderr for explicitly supplied ambiguous abbreviations.
+Each distinct warning appears once. `diff` considers start then end, including
+stdin input; `dur` considers from then until, without repeating warnings per
+output row; `fmt` considers its source; `tz` reports its target first, then
+source fields. The whole operation must succeed, including optional conversion,
+all duration iterations, and formatting. `fmt --list` does not warn.
+
+Numeric-offset-only input, Unix timestamps, relative words, zone-less input,
+and IANA zones do not generate these warnings merely because the resulting
+zone name is EST or another ambiguous name. An explicit ambiguous abbreviation
+still warns beside an agreeing numeric offset. Converter warnings describe the
+actual chosen custom or built-in definition; a field resolved through an
+alias does not warn.
+
+`ZoneAmbiguityWarnings(source)` is the library's opt-in helper for shared
+parsing (`Reformat`, diff, and dur). `TimeZoneConverter.Warnings(source, target)`
+uses that converter's source and target policies. Both helpers are quiet,
+return distinct warnings in the order above, and return nil when parsing or
+conversion fails or there are no warnings. **Check the operation's error
+first:** a nil warning list is not a validity check. Quiet parsing does not
+repeat the separate slash-date order warning.
+
+The retained `; set DTMATE_TZ_ALIASES=...` hint applies **only to `tz`**.
+It does not override shared parsing or `ZoneAmbiguityWarnings`. For a different
+interpretation in diff/dur/fmt, supply a numeric-offset-only date/time or first
+convert with `tz` using an IANA location or alias. Website adoption is a
+separate downstream change; these library and CLI changes do not update it.
+
+For example, on a UTC host:
+
+```console
+$ dtmate fmt "Wed Dec  2 06:20:19 EST 2026" "%Y-%m-%dT%H:%M:%S %z %Z"
+warning: EST is ambiguous: using Eastern Standard Time (North America) (UTC-05:00), not Australian Eastern Standard Time (UTC+10); set DTMATE_TZ_ALIASES="EST=<IANA zone>" to override
+2026-12-02T06:20:19 -0500 EST
+```
+
+The warning is stderr; the formatted date/time is stdout. Existing slash-date
+and other non-zone diagnostics retain their own behavior, including on failure.
+
+### Abbreviation table coverage and provenance
+
+The table covers the alphabetic spellings printed by the reviewed Go 1.27.4
+`zoneinfo.zip` across all 597 names in `ianaZoneNames`, for every interval
+intersecting `[2026-01-01T00:00:00Z, 2027-01-01T00:00:00Z)`. That inventory
+contains 48 spellings and 54 spelling/offset pairs. Its archive SHA-256 is
+`b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779`.
+This is a bounded table-coverage promise, not a promise to recognize every
+historical or user-defined abbreviation or every spelling in every parser
+position. Numeric tzdata names such as `+03` use numeric-offset parsing.
+
+The ten additions retain these fixed primary meanings. Existing definitions
+and ambiguity notes are unchanged. Descriptions and offsets were checked
+against the linked IANA tzdb source files on 2026-12-02:
+
+| Spelling / table key | Fixed offset | Meaning | Representative zone / provenance |
+|---|---|---|---|
+| MSK | +03:00 | Moscow Time | Europe/Moscow; [europe](https://data.iana.org/time-zones/tzdb-2026b/europe) |
+| SAST | +02:00 | South Africa Standard Time | Africa/Johannesburg; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| WIB | +07:00 | Western Indonesia Time | Asia/Jakarta; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WITA | +08:00 | Central Indonesia Time | Asia/Makassar; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WIT | +09:00 | Eastern Indonesia Time | Asia/Jayapura; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| WAT | +01:00 | West Africa Time | Africa/Lagos; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| CAT | +02:00 | Central Africa Time | Africa/Maputo; [africa](https://data.iana.org/time-zones/tzdb-2026b/africa) |
+| IDT | +03:00 | Israel Daylight Time | Asia/Jerusalem, `I%sT` with the Zion daylight rule; [asia](https://data.iana.org/time-zones/tzdb/asia) |
+| HDT | -09:00 | Hawaii-Aleutian Daylight Time | America/Adak, `H%sT` with the US daylight rule; [northamerica](https://data.iana.org/time-zones/tzdb/northamerica) |
+| ChST / CHST | +10:00 | Chamorro Standard Time | Pacific/Guam; [australasia](https://data.iana.org/time-zones/tzdb/australasia) |
+
+No additional geographical ambiguity meaning was established for these ten
+entries by this review, so they have empty ambiguity notes. This does not
+prove global uniqueness. IANA documents historical offset changes for names
+such as MSK and SAST (including the historical South Africa Summer Time
+label); those do not make fixed abbreviations follow historical rules.
+The reviewed alternate offsets for CDT, CST, IST, and PST are explicitly
+marked in the test table and retain the existing primary definitions and
+ambiguity notes.
+
+`zone_coverage_test.go` keeps the reviewed observations inline, including raw
+`ChST` spelling, representative zones, and independent primary-offset
+expectations. Ordinary tests use this data without enumerating installed
+tzdata. They check table membership, UnixDate and no-weekday fallback parsing,
+canonical output round trips, and trailing `tz` source/target usage.
+
+Actual tzdata drift is detected **only when the gated archive test runs**:
+
+```sh
+DTMATE_TZDATA_ARCHIVE="$(go env GOROOT)/lib/time/zoneinfo.zip" \
+  go test -count=1 -run '^TestZoneCoverageArchive$' -v .
+```
+
+Run it after a Go toolchain or tzdata update, a deliberate inventory-window
+change, or a `zone_names.go` regeneration. The test reads the selected ZIP
+entries directly with `time.LoadLocationFromTZData`, walks all intersecting
+zone intervals, and logs the archive path, hash, window, zone count, and
+numeric-name interval count. It skips when `DTMATE_TZDATA_ARCHIVE` is unset;
+a bad path or unreadable/invalid archive fails explicitly.
+
+Review failures against authoritative timezone sources. Add a missing
+definition only after choosing its primary meaning; record new raw
+spelling/offset pairs, representative zones, independent primary expectations,
+and explicit alternate markers in `reviewed2026Zones`. Update the provenance
+and archive hash here and in the test comment when accepting a new inventory.
+Preserve existing primary meanings unless a change is separately approved.
+Removals are logged for review and never automatically remove table entries.
+No test rewrites or approves its own expectations.
+
+For example, ordinary date output now works on a UTC host:
+
+```console
+$ dtmate tz "Wed Dec  2 06:20:19 MSK 2026" UTC
+2026-12-02 03:20:19 +0000 UTC
+```
+
+
+### Parsing compatibility changes from 1.23.0
+
+The expanded table supports the ten modern spellings above in both shared
+parsing and converter source fields. Table definitions now override conflicting
+host-local meanings. Abbreviation locations remain fixed during arithmetic;
+unsupported historical or user-defined names and all numeric/abbreviation
+contradictions, including nonzero offsets, fail. Converter aliases and custom
+definitions now also apply to embedded abbreviation fields. Existing target
+resolution, zone-less local parsing, IANA DST rules, and pre-1970 conversion
+restrictions remain in effect.
+
+Out-of-season EST/EDT can display different wall-clock fields from 1.23.0
+while retaining the same instant: on a New York host, summer `06:20:19 EST`
+previously displayed as `07:20:19 EDT`; it now stays `06:20:19 EST`. A change
+from a conflicting geographical meaning can change the instant: Shanghai's
+local CST (+08:00) is now the table's North American CST (-06:00).
+
+Version 1.24.0 adds ambiguity diagnostics on stderr for successful `diff`,
+`dur`, and `fmt` operations, and for embedded source fields in `tz`. In
+particular, `fmt` now emits zone warnings where 1.23.0 emitted none. Stdout,
+exit codes, and no-newline output are preserved. Library operations do not
+print these new diagnostics automatically; warning collection is opt-in.
 
 ## Command Line Examples
 

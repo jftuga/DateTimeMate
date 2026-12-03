@@ -21,9 +21,10 @@ var (
 )
 
 // TimeZoneConverter converts date/times between time zones; ZoneAbbrevs
-// supplies fixed UTC offsets for abbreviations such as EST or JST that are
-// not resolvable as IANA zone names, Aliases maps abbreviations to IANA
-// zone names and takes precedence over every other resolution, and
+// supplies fixed UTC offsets for abbreviations such as EST or JST. Source
+// fields fall back to built-in definitions for missing keys; targets retain
+// IANA/numeric fallback only. Aliases maps abbreviations to IANA zone names
+// and takes precedence over every other resolution, and
 // AllowPre1970 permits conversions of date/times before 1970
 type TimeZoneConverter struct {
 	ZoneAbbrevs  map[string]ZoneDefinition
@@ -91,65 +92,53 @@ func ParseZoneAliases(spec string) (map[string]string, error) {
 	return aliases, nil
 }
 
-// ConvertTimeZone converts a date/time string to the target time zone; the
-// source may end in its own zone (IANA name or abbreviation), otherwise it
-// is parsed as a local date/time
+// ConvertTimeZone converts a supported date/time to the target time zone.
+// Source abbreviation fields use aliases, custom definitions, then built-in
+// fixed definitions. Trailing IANA names and numeric zones are also supported;
+// zone-less input is interpreted locally. After checking the returned error,
+// callers may use Warnings to collect ambiguity diagnostics without printing.
 func (c *TimeZoneConverter) ConvertTimeZone(sourceTime string, targetZone string) (time.Time, error) {
+	parsed, target, err := c.prepareConversion(sourceTime, targetZone, false)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return parsed.time.In(target.location), nil
+}
+
+// prepareConversion is the shared validation path for conversion and quiet
+// warnings, including empty input, pre-1970 restrictions, and target policy.
+func (c *TimeZoneConverter) prepareConversion(sourceTime, targetZone string, quiet bool) (parsedDateTime, zoneResolution, error) {
 	sourceTime = strings.TrimSpace(sourceTime)
 	targetZone = strings.TrimSpace(targetZone)
 	if sourceTime == "" || targetZone == "" {
-		return time.Time{}, ErrEmptyInput
+		return parsedDateTime{}, zoneResolution{}, ErrEmptyInput
 	}
-
-	parsed, err := c.parseSourceTime(sourceTime)
+	parsed, err := c.parseSourceTimeDetailed(sourceTime, quiet)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("failed to parse source time: %w", err)
+		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("failed to parse source time: %w", err)
 	}
-	if parsed.Year() < 1970 && !c.AllowPre1970 {
-		return time.Time{}, fmt.Errorf("%w: %s", ErrPre1970, sourceTime)
+	if parsed.time.Year() < 1970 && !c.AllowPre1970 {
+		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("%w: %s", ErrPre1970, sourceTime)
 	}
-
-	targetLoc, err := c.resolveLocation(targetZone)
+	target, err := c.resolveTargetZone(targetZone)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("failed to resolve target timezone %q: %w", targetZone, err)
+		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("failed to resolve target timezone %q: %w", targetZone, err)
 	}
-
-	return parsed.In(targetLoc), nil
+	return parsed, target, nil
 }
 
-// Warnings reports the ambiguous zone abbreviations a conversion of the
-// given source and target would rely on, excluding any overridden by an
-// alias; each message names ZoneAliasesEnvVar so the user can override
+// Warnings returns distinct ambiguity warnings for a successful conversion,
+// target first, followed by explicit source fields in input order. It uses the
+// actual selected definitions and suppresses only aliases actually applied.
+// It is quiet and returns nil when conversion would fail; callers must check
+// ConvertTimeZone's error before collecting warnings.
 func (c *TimeZoneConverter) Warnings(sourceTime, targetZone string) []string {
-	var warnings []string
-	if w := c.ambiguityWarning(strings.TrimSpace(targetZone)); w != "" {
-		warnings = append(warnings, w)
+	parsed, target, err := c.prepareConversion(sourceTime, targetZone, true)
+	if err != nil {
+		return nil
 	}
-	sourceTime = strings.TrimSpace(sourceTime)
-	if idx := strings.LastIndex(sourceTime, " "); idx != -1 {
-		zone := sourceTime[idx+1:]
-		if isZoneName(zone) {
-			if w := c.ambiguityWarning(zone); w != "" && (len(warnings) == 0 || warnings[0] != w) {
-				warnings = append(warnings, w)
-			}
-		}
-	}
-	return warnings
-}
-
-// ambiguityWarning returns a warning when the zone is an abbreviation with
-// multiple real-world meanings and no alias pins down which one is wanted
-func (c *TimeZoneConverter) ambiguityWarning(zone string) string {
-	upper := strings.ToUpper(zone)
-	if _, ok := c.Aliases[upper]; ok {
-		return ""
-	}
-	def, ok := c.ZoneAbbrevs[upper]
-	if !ok || def.Ambiguous == "" {
-		return ""
-	}
-	return fmt.Sprintf("%s is ambiguous: using %s (UTC%s), not %s; set %s=\"%s=<IANA zone>\" to override",
-		upper, def.Description, FormatUTCOffset(def.Offset), def.Ambiguous, ZoneAliasesEnvVar, upper)
+	warnings := appendDistinctWarning(nil, ambiguityWarning(strings.TrimSpace(targetZone), target.definition))
+	return appendSourceWarnings(warnings, parsed.zones)
 }
 
 // ListIANAZones returns the IANA time zone names (e.g. America/New_York)
@@ -175,69 +164,104 @@ func FormatUTCOffset(seconds int) string {
 	return fmt.Sprintf("%s%02d:%02d", sign, seconds/3600, (seconds%3600)/60)
 }
 
-// parseSourceTime parses a date/time string; when the last field names a
-// resolvable time zone or a UTC offset (see parseUTCOffset), the preceding
-// wall clock is interpreted in that zone, otherwise the whole string is
-// parsed as a local date/time, with 10 and 13 digit integers read as unix
-// timestamps. A trailing offset whose wall clock does not parse on its own
-// falls back to parsing the whole string, because layouts such as RFC1123Z
-// ("Mon, 02 Jan 2006 15:04:05 -0700") carry the offset as part of a fixed
-// layout; a wall clock that parses but contradicts the offset never falls
-// back, and the wall clock error is kept if the fallback fails too
-func (c *TimeZoneConverter) parseSourceTime(input string) (time.Time, error) {
-	if idx := strings.LastIndex(input, " "); idx != -1 {
-		token := input[idx+1:]
-		wall := strings.TrimSpace(input[:idx])
-		seconds, shaped, err := parseUTCOffset(token)
+// resolveSourceAbbreviation applies converter policy at every source field:
+// alias, custom definition, then the built-in fixed definition. It never
+// mutates either map and intentionally differs from target resolution.
+func (c *TimeZoneConverter) resolveSourceAbbreviation(token string) (zoneResolution, error) {
+	key := strings.ToUpper(token)
+	if alias, ok := c.Aliases[key]; ok {
+		loc, err := loadIANALocation(alias)
 		if err != nil {
-			return time.Time{}, err
+			return zoneResolution{}, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, key, alias)
 		}
-		var loc *time.Location
-		if shaped {
-			loc = utcOffsetZone(seconds)
-		} else if isZoneName(token) {
-			if resolved, rerr := c.resolveLocation(token); rerr == nil {
-				loc = resolved
-			}
-		}
-		if loc != nil {
-			t, werr := c.parseWallClockIn(input, wall, token, loc)
-			if werr != nil && shaped {
-				if _, perr := parseDateTimeIn(wall, loc); perr != nil {
-					if whole, err := parseDateTimeOrUnix(input); err == nil {
-						return whole, nil
-					}
-				}
-			}
-			return t, werr
-		}
+		return zoneResolution{location: loc, alias: alias}, nil
 	}
-	return parseDateTimeOrUnix(input)
+	if def, ok := c.ZoneAbbrevs[key]; ok {
+		return zoneResolution{location: time.FixedZone(key, def.Offset), definition: def}, nil
+	}
+	return resolveBuiltInAbbreviation(token)
 }
 
-// parseWallClockIn interprets the wall clock preceding a trailing zone
-// token in that zone (including the date stamped onto a bare time of day);
-// relative words and unix timestamps are rejected because they already
-// denote an instant, and a wall clock carrying its own explicit zone or
-// offset must agree with the trailing zone
-func (c *TimeZoneConverter) parseWallClockIn(input, wall, zone string, loc *time.Location) (time.Time, error) {
-	if ConvertRelativeDateToActual(wall) != wall {
-		return time.Time{}, fmt.Errorf("relative date/times cannot carry a time zone: %q", input)
+// sourceSuffix resolves an explicit trailing zone, preserving IANA and numeric
+// support while applying the same abbreviation policy as complete layouts.
+func (c *TimeZoneConverter) sourceSuffix(token string) (sourceZone, *time.Location, error) {
+	zone := sourceZone{token: token}
+	if seconds, shaped, err := parseUTCOffset(token); shaped {
+		zone.kind, zone.offset = sourceNumeric, seconds
+		return zone, utcOffsetZone(seconds), err
 	}
-	if isPureInteger(wall) {
-		if isUnixTimestamp(wall) {
-			return time.Time{}, fmt.Errorf("a unix timestamp cannot carry a time zone: %q", input)
+	if !isZoneName(token) {
+		return zone, nil, nil
+	}
+	key := strings.ToUpper(token)
+	_, alias := c.Aliases[key]
+	_, custom := c.ZoneAbbrevs[key]
+	_, builtin := LoadZoneDefinitions()[key]
+	if alias || custom || builtin {
+		resolved, err := c.resolveSourceAbbreviation(token)
+		zone.kind, zone.definition, zone.alias = sourceAbbreviation, resolved.definition, resolved.alias
+		return zone, resolved.location, err
+	}
+	if loc, err := loadIANALocation(token); err == nil {
+		zone.kind = sourceIANA
+		return zone, loc, nil
+	}
+	return zone, nil, nil
+}
+
+// parseSourceTime keeps the original internal convenience signature.
+func (c *TimeZoneConverter) parseSourceTime(input string) (time.Time, error) {
+	parsed, err := c.parseSourceTimeDetailed(input, false)
+	return parsed.time, err
+}
+
+// parseSourceTimeDetailed first accepts complete zoned layouts, including RFC
+// forms whose wall-clock prefix is not a supported layout. A matched layout's
+// validation failure is final. Other trailing zones interpret a zone-less
+// prefix in that location or reconcile its explicit fields at their instant.
+func (c *TimeZoneConverter) parseSourceTimeDetailed(input string, quiet bool) (parsedDateTime, error) {
+	input = strings.TrimSpace(input)
+	options := parseOptions{resolve: c.resolveSourceAbbreviation, quiet: quiet}
+	var suffix sourceZone
+	var suffixLoc *time.Location
+	idx := strings.LastIndex(input, " ")
+	if idx != -1 {
+		var err error
+		suffix, suffixLoc, err = c.sourceSuffix(input[idx+1:])
+		if err != nil {
+			return parsedDateTime{}, err
 		}
-		return parseIntegerDateTime(wall, loc)
 	}
-	t, err := parseDateTimeIn(wall, loc)
-	if err != nil {
-		return time.Time{}, err
+	// A trailing IANA identifier is not an abbreviation field, even when its
+	// spelling (e.g. Japan) is alphabetic. Explicit dictionary entries win.
+	if suffixLoc == nil || suffix.kind != sourceIANA {
+		if parsed, matched, err := parseCompleteZoned(input, options); matched {
+			return parsed, err
+		}
 	}
-	if sourceHasExplicitZone(wall, t) {
-		return reconcileZones(t, zone, loc)
+	if suffixLoc != nil {
+		wall := strings.TrimSpace(input[:idx])
+		if ConvertRelativeDateToActual(wall) != wall {
+			return parsedDateTime{}, fmt.Errorf("relative date/times cannot carry a time zone: %q", input)
+		}
+		if isPureInteger(wall) && isUnixTimestamp(wall) {
+			return parsedDateTime{}, fmt.Errorf("a unix timestamp cannot carry a time zone: %q", input)
+		}
+		parsed, err := parseDateTimeOrUnixDetailed(wall, suffixLoc, options)
+		if err != nil {
+			return parsedDateTime{}, err
+		}
+		if len(parsed.zones) > 0 {
+			parsed.time, err = reconcileZones(parsed.time, suffix.token, suffixLoc)
+			if err != nil {
+				return parsedDateTime{}, err
+			}
+		}
+		_, suffix.offset = parsed.time.Zone()
+		parsed.zones = append(parsed.zones, suffix)
+		return parsed, nil
 	}
-	return t, nil
+	return parseDateTimeOrUnixDetailed(input, time.Local, options)
 }
 
 // reconcileZones handles a wall clock that carried its own zone or offset
@@ -258,8 +282,8 @@ func reconcileZones(t time.Time, zone string, loc *time.Location) (time.Time, er
 // optionally prefixed with a case-insensitive "UTC", which also permits a
 // single-digit hour ("UTC+1" or "UTC+5:30"); the result is in seconds east
 // of UTC. It is used for trailing source fields, for targets, and for
-// repairing zone tokens that time.Parse fabricated. shaped reports whether
-// the field is offset-shaped at all: a "UTC±" prefix, or a sign followed
+// interpreting numeric tokens in abbreviation layout fields. shaped reports
+// whether the field is offset-shaped at all: a "UTC±" prefix, or a sign followed
 // by 1-4 digits or by a colon-bearing field. A shaped but malformed or
 // out-of-range field errors rather than falling through to parsers that
 // would silently drop or misread it; longer signed digit runs (e.g.
@@ -357,34 +381,41 @@ func isZoneName(s string) bool {
 // summer date into 08:30 CEST; every other colliding name (EST, MST, HST,
 // GMT, UTC) is a fixed IANA zone with the same offset as the table entry
 func (c *TimeZoneConverter) resolveLocation(zone string) (*time.Location, error) {
+	resolved, err := c.resolveTargetZone(zone)
+	return resolved.location, err
+}
+
+// resolveTargetZone retains target policy while recording the chosen fixed
+// definition or alias. Successful IANA/numeric fallback has no definition.
+func (c *TimeZoneConverter) resolveTargetZone(zone string) (zoneResolution, error) {
 	upper := strings.ToUpper(zone)
 	if target, ok := c.Aliases[upper]; ok {
 		loc, err := loadIANALocation(target)
 		if err != nil {
-			return nil, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, upper, target)
+			return zoneResolution{}, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, upper, target)
 		}
-		return loc, nil
+		return zoneResolution{location: loc, alias: target}, nil
 	}
 	if def, ok := c.ZoneAbbrevs[upper]; ok {
-		return time.FixedZone(upper, def.Offset), nil
+		return zoneResolution{location: time.FixedZone(upper, def.Offset), definition: def}, nil
 	}
 	if loc, err := loadIANALocation(zone); err == nil {
-		return loc, nil
+		return zoneResolution{location: loc}, nil
 	}
 	if seconds, shaped, err := parseUTCOffset(zone); shaped {
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
+			return zoneResolution{}, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
 		}
-		return utcOffsetZone(seconds), nil
+		return zoneResolution{location: utcOffsetZone(seconds)}, nil
 	}
 	offset, err := parseOffset(zone)
 	if err == nil {
-		return utcOffsetZone(offset), nil
+		return zoneResolution{location: utcOffsetZone(offset)}, nil
 	}
 	if len(zone) > 0 && (zone[0] == '+' || zone[0] == '-' || (zone[0] >= '0' && zone[0] <= '9')) {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
+		return zoneResolution{}, fmt.Errorf("%w: %v", ErrInvalidTimezone, err)
 	}
-	return nil, ErrInvalidTimezone
+	return zoneResolution{}, ErrInvalidTimezone
 }
 
 // ianaZoneFold maps each generated IANA zone name, lowercased, to its

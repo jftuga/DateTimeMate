@@ -1,0 +1,125 @@
+package cmd
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const cliEST = "warning: EST is ambiguous: using Eastern Standard Time (North America) (UTC-05:00), not Australian Eastern Standard Time (UTC+10); set DTMATE_TZ_ALIASES=\"EST=<IANA zone>\" to override\n"
+const cliPST = "warning: PST is ambiguous: using Pacific Standard Time (UTC-08:00), not Philippine Standard Time (UTC+8); set DTMATE_TZ_ALIASES=\"PST=<IANA zone>\" to override\n"
+const cliCST = "warning: CST is ambiguous: using Central Standard Time (North America) (UTC-06:00), not China Standard Time (UTC+8), Cuba Standard Time (UTC-5); set DTMATE_TZ_ALIASES=\"CST=<IANA zone>\" to override\n"
+
+// TestZoneWarningCLI exercises actual process exits and separates stdout from
+// stderr. A fresh binary avoids shared Cobra flags and os.Exit in the runner.
+func TestZoneWarningCLI(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "dtmate")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", binary, "..")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build CLI: %v\n%s", err, output)
+	}
+	const est = "2026-12-02 06:20:19 EST"
+	const embedded = "Wed Dec  2 06:20:19 EST 2026"
+	const fmtSpec = "%Y-%m-%dT%H:%M:%S %z %Z"
+	tests := []struct {
+		name                                          string
+		args                                          []string
+		stdin, aliases, host                          string
+		stdout, stderr, stdoutContains, errorContains string
+	}{
+		{name: "diff duplicate", args: []string{"diff", embedded, "Wed Dec  2 07:20:19 EST 2026"}, stdout: "1 hour\n", stderr: cliEST},
+		{name: "diff distinct source order", args: []string{"diff", est, "2026-12-02 06:20:19 PST"}, stdout: "3 hours\n", stderr: cliEST + cliPST},
+		{name: "diff two line stdin", args: []string{"diff", "--stdin"}, stdin: "Wed, 02 Dec 2026 06:20:19 EST\nWed, 02 Dec 2026 06:20:19 PST\n", stdout: "3 hours\n", stderr: cliEST + cliPST},
+		{name: "diff converted", args: []string{"diff", est, "2026-12-02 07:20:19 EST", "--conv", "s"}, stdout: "3600 seconds\n", stderr: cliEST},
+		{name: "diff no newline", args: []string{"diff", est, "2026-12-02 07:20:19 EST", "-n"}, stdout: "1 hour", stderr: cliEST},
+		{name: "diff second fails", args: []string{"diff", est, "invalid"}, errorContains: "unable to parse"},
+		{name: "diff conversion fails", args: []string{"diff", est, "2026-12-02 07:20:19 EST", "--conv", "invalid"}, errorContains: "invalid unit"},
+		{name: "diff stdin second fails", args: []string{"diff", "--stdin"}, stdin: est + "\ninvalid\n", errorContains: "unable to parse"},
+		{name: "dur repeated warning once", args: []string{"dur", embedded, "1h", "-a", "-r", "3"}, stdout: "2026-12-02 07:20:19 -0500 EST\n2026-12-02 08:20:19 -0500 EST\n2026-12-02 09:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "dur until distinct", args: []string{"dur", est, "1h", "-a", "-u", "2026-12-02 05:20:19 PST"}, stdout: "2026-12-02 07:20:19 -0500 EST\n2026-12-02 08:20:19 -0500 EST\n", stderr: cliEST + cliPST},
+		{name: "dur until duplicate", args: []string{"dur", est, "1h", "-a", "-u", "2026-12-02 08:20:19 EST"}, stdout: "2026-12-02 07:20:19 -0500 EST\n2026-12-02 08:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "dur no newline", args: []string{"dur", est, "1h", "-a", "-r", "2", "-n"}, stdout: "2026-12-02 07:20:19 -0500 EST,2026-12-02 08:20:19 -0500 EST", stderr: cliEST},
+		{name: "dur subtract", args: []string{"dur", est, "1h", "-s"}, stdout: "2026-12-02 05:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "dur amount fails", args: []string{"dur", est, "invalid", "-a"}, errorContains: "Invalid period"},
+		{name: "dur until fails", args: []string{"dur", est, "1h", "-a", "-u", "invalid"}, errorContains: "unable to parse"},
+		{name: "dur until direction fails", args: []string{"dur", est, "1h", "-a", "-u", "2026-12-01 06:20:19 PST"}, errorContains: "not after"},
+		{name: "dur range fails", args: []string{"dur", est, "3000000h", "-a", "-r", "2"}, errorContains: "exceeds the supported range"},
+		{name: "dur formatting fails after iterations", args: []string{"dur", est, "1h", "-a", "-r", "3", "-f", "%Q"}, errorContains: "failed to compile format"},
+		{name: "fmt embedded", args: []string{"fmt", embedded, fmtSpec}, stdout: "2026-12-02T06:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "fmt fallback", args: []string{"fmt", "Dec 2 06:20:19 EST 2026", fmtSpec}, stdout: "2026-12-02T06:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "fmt agreeing numeric", args: []string{"fmt", "2026-12-02 06:20:19 -0500 EST", fmtSpec}, stdout: "2026-12-02T06:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "fmt no newline", args: []string{"fmt", est, fmtSpec, "-n"}, stdout: "2026-12-02T06:20:19 -0500 EST", stderr: cliEST},
+		{name: "fmt formatting fails", args: []string{"fmt", est, "%Q"}, errorContains: "failed to compile format"},
+		{name: "fmt contradiction", args: []string{"fmt", "2026-12-02 06:20:19 +0100 EST", fmtSpec}, errorContains: "source names both"},
+		{name: "help alias scope", args: []string{"--help-all"}, stdoutContains: "override hint applies only to tz"},
+		{name: "list zone alias scope", args: []string{"tz", "--list-zones"}, stdoutContains: "for tz only"},
+		{name: "version", args: []string{"--version"}, stdout: "dtmate version 1.24.0\nhttps://github.com/jftuga/DateTimeMate\n"},
+		{name: "fmt list", args: []string{"fmt", "--list"}, stdoutContains: "%Z  the time zone name"},
+		{name: "fmt ignores aliases", args: []string{"fmt", "2026-12-02 06:20:19 CST", fmtSpec}, aliases: "CST=Asia/Shanghai", stdout: "2026-12-02T06:20:19 -0600 CST\n", stderr: cliCST},
+		{name: "fmt slash warning once", args: []string{"fmt", "01/02/2026 06:20:19", "%F"}, stdout: "2026-01-02\n", stderr: "warning: \"01/02/2026 06:20:19\" is ambiguous: interpreting as month/day/year; set DTMATE_DATE_ORDER=DMY to override\n"},
+		{name: "fmt numeric no inferred warning", args: []string{"fmt", "2026-12-02T06:20:19-05:00", "%F %T %z"}, host: "America/New_York", stdout: "2026-12-02 06:20:19 -0500\n"},
+		{name: "fmt local EST no inferred warning", args: []string{"fmt", "2026-12-02 06:20:19", fmtSpec}, host: "America/New_York", stdout: "2026-12-02T06:20:19 -0500 EST\n"},
+		{name: "tz embedded", args: []string{"tz", embedded, "UTC"}, stdout: "2026-12-02 11:20:19 +0000 UTC\n", stderr: cliEST},
+		{name: "tz RFC1123", args: []string{"tz", "Wed, 02 Dec 2026 06:20:19 EST", "UTC"}, stdout: "2026-12-02 11:20:19 +0000 UTC\n", stderr: cliEST},
+		{name: "tz target first", args: []string{"tz", embedded, "PST"}, stdout: "2026-12-02 03:20:19 -0800 PST\n", stderr: cliPST + cliEST},
+		{name: "tz duplicate", args: []string{"tz", embedded, "EST"}, stdout: "2026-12-02 06:20:19 -0500 EST\n", stderr: cliEST},
+		{name: "tz no newline", args: []string{"tz", embedded, "UTC", "-n"}, stdout: "2026-12-02 11:20:19 +0000 UTC", stderr: cliEST},
+		{name: "tz IANA no inferred warning", args: []string{"tz", "2026-12-02 06:20:19 America/New_York", "America/New_York"}, stdout: "2026-12-02 06:20:19 -0500 EST\n"},
+		{name: "tz embedded alias", args: []string{"tz", "Wed Dec  2 06:20:19 CST 2026", "UTC"}, aliases: "CST=Asia/Shanghai", stdout: "2026-12-01 22:20:19 +0000 UTC\n"},
+		{name: "tz invalid alias", args: []string{"tz", embedded, "CST"}, aliases: "CST=Invalid/Nowhere", errorContains: "invalid alias"},
+		{name: "tz invalid source", args: []string{"tz", "invalid", "EST"}, errorContains: "unable to parse"},
+		{name: "tz invalid target", args: []string{"tz", est, "Invalid/Nowhere"}, errorContains: "failed to resolve target"},
+		{name: "tz formatting fails", args: []string{"tz", est, "PST", "--format", "%Q"}, errorContains: "failed to compile format"},
+		{name: "tz pre1970 fails", args: []string{"tz", "1950-01-01 06:20:19 EST", "PST"}, errorContains: "before 1970"},
+		{name: "tz slash warning once", args: []string{"tz", "01/02/2026 06:20:19 EST", "UTC"}, stdout: "2026-01-02 11:20:19 +0000 UTC\n", stderr: "warning: \"01/02/2026 06:20:19\" is ambiguous: interpreting as month/day/year; set DTMATE_DATE_ORDER=DMY to override\n" + cliEST},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			command := exec.Command(binary, tc.args...)
+			for _, entry := range os.Environ() {
+				if strings.HasPrefix(entry, "TZ=") || strings.HasPrefix(entry, "DTMATE_TZ_ALIASES=") || strings.HasPrefix(entry, "DTMATE_DATE_ORDER=") {
+					continue
+				}
+				command.Env = append(command.Env, entry)
+			}
+			host := tc.host
+			if host == "" {
+				host = "UTC"
+			}
+			command.Env = append(command.Env, "TZ="+host, "DTMATE_TZ_ALIASES="+tc.aliases)
+			command.Stdin = strings.NewReader(tc.stdin)
+			var stdout, stderr bytes.Buffer
+			command.Stdout, command.Stderr = &stdout, &stderr
+			err := command.Run()
+			if tc.errorContains != "" {
+				exit, ok := err.(*exec.ExitError)
+				if !ok || exit.ExitCode() != 1 {
+					t.Errorf("exit=%v, want status 1", err)
+				}
+				if stdout.Len() != 0 {
+					t.Errorf("failure stdout=%q", stdout.String())
+				}
+				if !strings.Contains(stderr.String(), tc.errorContains) || strings.Contains(stderr.String(), "is ambiguous: using") {
+					t.Errorf("failure stderr=%q, want %q and no zone warning", stderr.String(), tc.errorContains)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("exit=%v; stderr=%q", err, stderr.String())
+			}
+			if tc.stdoutContains != "" {
+				if !strings.Contains(stdout.String(), tc.stdoutContains) {
+					t.Errorf("stdout=%q, missing %q", stdout.String(), tc.stdoutContains)
+				}
+			} else if stdout.String() != tc.stdout {
+				t.Errorf("stdout=%q, want %q", stdout.String(), tc.stdout)
+			}
+			if stderr.String() != tc.stderr {
+				t.Errorf("stderr=%q, want %q", stderr.String(), tc.stderr)
+			}
+		})
+	}
+}

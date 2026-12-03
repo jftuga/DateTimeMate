@@ -128,6 +128,7 @@ func outputDiff(start, end string, brief bool) {
 		// uses 365-day years while conv uses 365.25
 		result = convDuration(fmt.Sprintf("%d nanoseconds", duration.Nanoseconds()), optDiffConv, optDiffBrief, optDiffDecimals)
 	}
+	printSourceZoneWarnings(start, end)
 	if optRootNoNewline {
 		fmt.Print(result)
 	} else {

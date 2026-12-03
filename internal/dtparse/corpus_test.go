@@ -102,13 +102,10 @@ func corpusInputs(t *testing.T) []string {
 	return corpus
 }
 
-// corpusOutcome encodes one Parse result deterministically for any test
-// environment: clock only for time-only results (the stamped date is
-// always today), and bare "ZONED" for zoned results, because time.Parse
-// resolves a zone abbreviation only when the machine's local zone defines
-// it, shifting both the offset and the rendered wall clock (e.g.
-// "Jan 15 12:00:00 EDT 2026" renders as 11:00 EST where EDT is local);
-// the zoned instant semantics are validated at the root-package layer
+// corpusOutcome encodes one Parse result deterministically: clock only for
+// time-only results (the stamped date is always today), and bare "ZONED" for
+// zoned results. The corpus pins grammar; literal field provenance is tested
+// in zoned_test.go and abbreviation resolution at the root-package layer.
 func corpusOutcome(source string) string {
 	t, kind, err := Parse(source, time.UTC)
 	if err != nil {

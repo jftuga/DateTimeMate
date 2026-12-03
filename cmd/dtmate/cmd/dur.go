@@ -89,6 +89,7 @@ func outputDur(from, duration, until, format string, repeat int) {
 		os.Exit(1)
 	}
 
+	printSourceZoneWarnings(from, until)
 	delim := "\n"
 	if optRootNoNewline {
 		delim = ","

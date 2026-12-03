@@ -28,9 +28,7 @@ const (
 	// KindTimeOnly is a zone-less time of day; Parse stamps it with
 	// today's date in the caller-supplied location.
 	KindTimeOnly
-	// KindZoned carries its own zone abbreviation or offset; validating
-	// that time.Parse resolved the zone (rather than fabricating a
-	// zero-offset placeholder) is the caller's job.
+	// KindZoned carries explicit zone fields resolved by the caller.
 	KindZoned
 )
 
@@ -156,29 +154,75 @@ func outOfRange(layout string, err error) bool {
 	return !(meridiem && strings.Contains(err.Error(), "hour out of range"))
 }
 
-// Parse tries the ordered layout table and returns the first successful
-// parse along with the matched layout's Kind. loc is the location used for
-// zone-less layouts (the root package passes time.Local); KindZoned results
-// are parsed with time.Parse and the caller must validate the zone.
+// Parse is the convenience wrapper for syntax-only callers. Abbreviations
+// remain unresolved fixed zones at zero; numeric offsets are applied. Library
+// parsing uses ParseDetailed and resolves all explicit fields before use.
 func Parse(source string, loc *time.Location) (time.Time, Kind, error) {
+	result, err := ParseDetailed(source, loc)
+	if err != nil {
+		return time.Time{}, result.Kind, err
+	}
+	if result.Kind == KindZoned {
+		zone := time.UTC
+		for _, field := range result.Fields {
+			if field.Numeric {
+				zone = time.FixedZone("", field.Offset)
+			} else {
+				zone = time.FixedZone(field.Token, 0)
+			}
+		}
+		wall := result.Time
+		result.Time = time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), zone)
+	}
+	return result.Time, result.Kind, nil
+}
+
+// ParseDetailed tries the ordered layouts and retains literal zone fields.
+// loc supplies the location and today's date only for zone-less input.
+func ParseDetailed(source string, loc *time.Location) (Result, error) {
 	for _, entry := range layouts {
-		var t time.Time
+		var result Result
 		var err error
 		if entry.kind == KindZoned {
-			t, err = time.Parse(entry.layout, source)
+			var matched bool
+			result, matched, err = ParseZonedLayout(entry.layout, source)
+			if matched {
+				return result, err
+			}
 		} else {
-			t, err = time.ParseInLocation(entry.layout, source, loc)
+			result.Kind = entry.kind
+			result.Time, err = time.ParseInLocation(entry.layout, source, loc)
 		}
 		if err == nil {
 			if entry.kind == KindTimeOnly {
 				now := time.Now().In(loc)
-				t = time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
+				t := result.Time
+				result.Time = time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
 			}
-			return t, entry.kind, nil
+			return result, nil
 		}
 		if outOfRange(entry.layout, err) {
-			return time.Time{}, entry.kind, fmt.Errorf("invalid date/time %q: %v", source, err)
+			return Result{}, fmt.Errorf("invalid date/time %q: %v", source, err)
 		}
 	}
-	return time.Time{}, KindWallClock, fmt.Errorf("unable to parse date/time: %q", source)
+	return Result{}, fmt.Errorf("unable to parse date/time: %q", source)
+}
+
+// ParseZoned tries only zoned fallback layouts, using the same inventory as
+// ParseDetailed. Converters use this before splitting a trailing zone, since
+// an RFC layout's prefix need not itself be a supported wall-clock layout.
+func ParseZoned(source string) (Result, bool, error) {
+	for _, entry := range layouts {
+		if entry.kind != KindZoned {
+			continue
+		}
+		result, matched, err := ParseZonedLayout(entry.layout, source)
+		if matched {
+			return result, true, err
+		}
+		if outOfRange(entry.layout, err) {
+			return Result{}, true, fmt.Errorf("invalid date/time %q: %v", source, err)
+		}
+	}
+	return Result{}, false, nil
 }

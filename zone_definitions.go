@@ -30,6 +30,7 @@ func LoadZoneDefinitions() map[string]ZoneDefinition {
 		"AKDT": {-28800, "Alaska Daylight Time", ""},
 		"HST":  {-36000, "Hawaii Standard Time", ""},
 		"HAST": {-36000, "Hawaii-Aleutian Standard Time (same as HST)", ""},
+		"HDT":  {-32400, "Hawaii-Aleutian Daylight Time", ""},
 		"HADT": {-32400, "Hawaii-Aleutian Daylight Time", ""},
 
 		// Europe
@@ -40,9 +41,14 @@ func LoadZoneDefinitions() map[string]ZoneDefinition {
 		"EET":  {7200, "Eastern European Time", ""},
 		"EEST": {10800, "Eastern European Summer Time", ""},
 		"BST":  {3600, "British Summer Time", "Bangladesh Standard Time (UTC+6)"},
+		"MSK":  {10800, "Moscow Time", ""},
 
 		// Asia
 		"IST":  {19800, "India Standard Time", "Israel Standard Time (UTC+2), Irish Standard Time (UTC+1)"},
+		"IDT":  {10800, "Israel Daylight Time", ""},
+		"WIB":  {25200, "Western Indonesia Time", ""},
+		"WITA": {28800, "Central Indonesia Time", ""},
+		"WIT":  {32400, "Eastern Indonesia Time", ""},
 		"HKT":  {28800, "Hong Kong Time", ""},
 		"SGT":  {28800, "Singapore Time", ""},
 		"JST":  {32400, "Japan Standard Time", ""},
@@ -62,6 +68,7 @@ func LoadZoneDefinitions() map[string]ZoneDefinition {
 		"CAST":  {34200, "Central Australia Standard Time (synonym for ACST)", ""},
 
 		// New Zealand & Pacific
+		"CHST":  {36000, "Chamorro Standard Time", ""},
 		"NZST":  {43200, "New Zealand Standard Time", ""},
 		"NZDT":  {46800, "New Zealand Daylight Time", ""},
 		"CHAST": {45900, "Chatham Standard Time", ""},
@@ -73,6 +80,9 @@ func LoadZoneDefinitions() map[string]ZoneDefinition {
 		"BRST": {-7200, "Brasilia Summer Time", ""},
 
 		// Africa & Middle East
+		"SAST": {7200, "South Africa Standard Time", ""},
+		"WAT":  {3600, "West Africa Time", ""},
+		"CAT":  {7200, "Central Africa Time", ""},
 		"EAT":  {10800, "East Africa Time", ""},
 		"GST":  {14400, "Gulf Standard Time", "South Georgia Time (UTC-2)"},
 		"PKT":  {18000, "Pakistan Standard Time", ""},

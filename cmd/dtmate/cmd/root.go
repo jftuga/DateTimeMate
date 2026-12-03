@@ -31,6 +31,13 @@ DATE PARSING
   pure integers: 10 digits are unix seconds, 13 unix milliseconds;
     4, 8, and 14 digits are a year, compact date, and compact date/time
 
+ZONE ABBREVIATIONS
+  explicit abbreviations use fixed primary offsets, independent of the host
+  diff, dur, fmt, and tz warn on stderr for ambiguous abbreviations after success
+  the DTMATE_TZ_ALIASES override hint applies only to tz
+  for another interpretation in diff/dur/fmt, use numeric-offset-only input
+    or first convert with tz using an IANA location or alias
+
 CONVERSION NOTES
   1 year equals 365.25 days
   months are not a unit; their lengths vary between 28 and 31 days
