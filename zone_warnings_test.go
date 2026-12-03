@@ -2,6 +2,7 @@ package DateTimeMate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -176,6 +177,79 @@ func TestAddedAbbreviationsWarningPolicy(t *testing.T) {
 		if got := conv.Warnings(source, zone); got != nil {
 			t.Errorf("%s alias: %v", zone, got)
 		}
+	}
+}
+
+// TestSharedParsingAliases checks that Reformat, Diff, Dur, and the shared
+// warning helper resolve abbreviations through caller aliases, follow the
+// alias zone's DST rules, and leave unaliased abbreviations on the table.
+func TestSharedParsingAliases(t *testing.T) {
+	withZoneHost(t, "UTC")
+	aliases := map[string]string{"EST": "America/New_York", "CST": "Asia/Shanghai"}
+	before := maps.Clone(aliases)
+	const layout = "%F %T %z %Z"
+	for _, tc := range []struct {
+		source           string
+		aliases          map[string]string
+		want             string
+		warnings         []string
+		errorContains    string
+		errorIsBadTZName bool
+	}{
+		{source: "2026-07-04 12:00:00 EST", want: "2026-07-04 12:00:00 -0500 EST", warnings: []string{warningEST}},
+		{source: "2026-07-04 12:00:00 EST", aliases: aliases, want: "2026-07-04 12:00:00 -0400 EDT"},
+		{source: "Wed Dec  2 06:20:19 cst 2026", aliases: aliases, want: "2026-12-02 06:20:19 +0800 CST"},
+		{source: "Wed, 02 Dec 2026 06:20:19 CST", aliases: aliases, want: "2026-12-02 06:20:19 +0800 CST"},
+		{source: "2026-12-02 06:20:19 +0800 CST", aliases: aliases, want: "2026-12-02 06:20:19 +0800 CST"},
+		{source: "2026-12-02 06:20:19 PST", aliases: aliases, want: "2026-12-02 06:20:19 -0800 PST", warnings: []string{warningPST}},
+		{source: "2026-12-02 06:20:19 +0100 CST", aliases: aliases, errorContains: "source names both"},
+		{source: "2026-12-02 06:20:19 EST", aliases: map[string]string{"EST": "Invalid/Nowhere"}, errorIsBadTZName: true},
+		{source: "2026-12-02 06:20:19 PST", aliases: map[string]string{"EST": "Invalid/Nowhere"}, want: "2026-12-02 06:20:19 -0800 PST", warnings: []string{warningPST}},
+	} {
+		got, err := ReformatWithAliases(tc.source, layout, tc.aliases)
+		switch {
+		case tc.errorContains != "" || tc.errorIsBadTZName:
+			if err == nil || (tc.errorIsBadTZName && !errors.Is(err, ErrInvalidTimezone)) || !strings.Contains(err.Error(), tc.errorContains) {
+				t.Errorf("%q %v: err=%v, want %q", tc.source, tc.aliases, err, tc.errorContains)
+			}
+		case err != nil:
+			t.Errorf("%q %v: %v", tc.source, tc.aliases, err)
+		case got != tc.want:
+			t.Errorf("%q %v: got %q, want %q", tc.source, tc.aliases, got, tc.want)
+		}
+		if warnings := ZoneAmbiguityWarningsWithAliases(tc.source, tc.aliases); !reflect.DeepEqual(warnings, tc.warnings) {
+			t.Errorf("%q %v: warnings %v, want %v", tc.source, tc.aliases, warnings, tc.warnings)
+		}
+	}
+
+	diff := NewDiff(DiffWithStart("2026-12-02 06:20:19 CST"), DiffWithEnd("2026-12-02 06:20:19 UTC"))
+	if _, d, err := diff.CalculateDiff(); err != nil || d != -6*time.Hour {
+		t.Errorf("diff without aliases: %v %v", d, err)
+	}
+	diff.Aliases = aliases
+	if _, d, err := diff.CalculateDiff(); err != nil || d != 8*time.Hour {
+		t.Errorf("diff with aliases: %v %v", d, err)
+	}
+	if _, _, err := NewDiff(DiffWithStart("2026-12-02 06:20:19 EST"), DiffWithEnd("now"), DiffWithAliases(map[string]string{"EST": "Invalid/Nowhere"})).CalculateDiff(); !errors.Is(err, ErrInvalidTimezone) {
+		t.Errorf("diff invalid alias: %v", err)
+	}
+
+	// 01:30 EST plus one hour crosses the 2026-03-08 spring-forward transition
+	// only when EST follows America/New_York; Until must use the same policy.
+	for _, tc := range []struct {
+		aliases map[string]string
+		want    []string
+	}{
+		{nil, []string{"2026-03-08 02:30:00 -0500 EST", "2026-03-08 03:30:00 -0500 EST"}},
+		{aliases, []string{"2026-03-08 03:30:00 -0400 EDT"}},
+	} {
+		dur := NewDur(DurWithFrom("2026-03-08 01:30:00 EST"), DurWithDur("1h"), DurWithUntil("2026-03-08 03:30:00 EST"), DurWithAliases(tc.aliases))
+		if got, err := dur.Add(); err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("dur aliases %v: got %v %v, want %v", tc.aliases, got, err, tc.want)
+		}
+	}
+	if !reflect.DeepEqual(before, aliases) {
+		t.Error("shared parsing changed the alias map")
 	}
 }
 

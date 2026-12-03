@@ -73,7 +73,7 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * the source may end in the same offset forms: `dtmate tz "09:25 UTC+01:00" America/New_York`
 * a target starting with `-` is read as a flag, so write it as `UTC-05:00` or put `--` before the arguments: `dtmate tz -- "12:00 UTC" -05:00`
 * the source may also be a unix timestamp in seconds or milliseconds, such as `1700265600`
-* pin ambiguous abbreviations for `tz` only with an environment variable: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
+* pin ambiguous abbreviations with an environment variable, honored by `diff`, `dur`, `fmt`, and `tz`: `DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"`
 * reformat the result with strftime specifiers: `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York --format "%Y-%m-%d %I:%M %p %Z"`
 * * output: `2024-01-15 07:00 AM EST`
 * list all supported abbreviations: `dtmate tz --list-zones`
@@ -210,9 +210,26 @@ for _, warning := range DateTimeMate.ZoneAmbiguityWarnings(source) {
 }
 ```
 
-The helper itself does not print. Its alias hint applies only to the `tz`
-CLI. After a successful `ConvertTimeZone`, use that converter's
-`Warnings(source, target)` method to honor its aliases and custom definitions.
+The helper itself does not print. To pin abbreviations, pass the same alias
+map to the operation and to the warnings helper, so an aliased abbreviation
+neither uses its fixed offset nor warns:
+
+```go
+aliases, err := DateTimeMate.ParseZoneAliases("EST=America/New_York")
+if err != nil {
+    log.Fatal(err)
+}
+formatted, err = DateTimeMate.ReformatWithAliases("2026-07-04 12:00:00 EST", "%F %T %z %Z", aliases)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(formatted) // 2026-07-04 12:00:00 -0400 EDT
+fmt.Println(DateTimeMate.ZoneAmbiguityWarningsWithAliases("2026-07-04 12:00:00 EST", aliases)) // []
+```
+
+`DiffWithAliases` and `DurWithAliases` take the same map. After a successful
+`ConvertTimeZone`, use that converter's `Warnings(source, target)` method to
+honor its aliases and custom definitions.
 
 </details>
 
@@ -320,8 +337,9 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
   minutes.
 * **Fixed abbreviation arithmetic** keeps the named offset across DST
   transitions. `IDT` is +03:00 even in winter, and `MSK` is +03:00 even on
-  historical dates. Use an IANA location through `tz` for DST-aware or
-  historical rules.
+  historical dates. Use an IANA location through `tz`, or map the
+  abbreviation to one with `DTMATE_TZ_ALIASES`, for DST-aware or historical
+  rules.
 * **Converter source policy** applies at every supported abbreviation field:
   a configured alias, then an explicit `TimeZoneConverter.ZoneAbbrevs` entry,
   then a built-in definition, otherwise an error. Nil or partial maps use
@@ -331,11 +349,16 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
   supported, as are trailing IANA names and numeric zones. Invalid aliases
   fail; a numeric offset beside an IANA alias must match the IANA offset at
   the instant supplied by that numeric offset.
-* **Aliases are converter-only.** The CLI reads `DTMATE_TZ_ALIASES` for `tz`;
-  library users supply `TimeZoneConverterWithAliases`. Shared parsing in
-  `diff`, `dur`, and `fmt` ignores that setting and converter custom maps.
-  For another interpretation, use a numeric-offset-only date/time or first
-  convert with `tz` and an IANA location/alias.
+* **Aliases apply everywhere.** The CLI reads `DTMATE_TZ_ALIASES` for `diff`,
+  `dur`, `fmt`, and `tz`; an invalid value makes each of them fail, even when
+  the input names no abbreviation. Library users supply the map from
+  `ParseZoneAliases` to `TimeZoneConverterWithAliases`, `DiffWithAliases`,
+  `DurWithAliases`, or `ReformatWithAliases`; the library never reads
+  `DTMATE_TZ_ALIASES` itself. Shared parsing resolves an abbreviation field through an alias,
+  then the built-in definition; converter custom maps (`ZoneAbbrevs`) remain
+  converter-only. An aliased abbreviation follows its IANA zone's DST rules:
+  with `EST=America/New_York`, `2026-07-04 12:00:00 EST` is 12:00 EDT
+  (UTC-04:00).
 * **Duration range and precision**: durations are computed in integer
   nanoseconds, so integral amounts are exact; fractional amounts carry
   float64 precision (about 15-16 significant digits); totals are limited to
@@ -366,18 +389,18 @@ actual chosen custom or built-in definition; a field resolved through an
 alias does not warn.
 
 `ZoneAmbiguityWarnings(source)` is the library's opt-in helper for shared
-parsing (`Reformat`, diff, and dur). `TimeZoneConverter.Warnings(source, target)`
+parsing (`Reformat`, diff, and dur); `ZoneAmbiguityWarningsWithAliases(source,
+aliases)` is its counterpart for operations given aliases. `TimeZoneConverter.Warnings(source, target)`
 uses that converter's source and target policies. Both helpers are quiet,
 return distinct warnings in the order above, and return nil when parsing or
 conversion fails or there are no warnings. **Check the operation's error
 first:** a nil warning list is not a validity check. Quiet parsing does not
 repeat the separate slash-date order warning.
 
-The retained `; set DTMATE_TZ_ALIASES=...` hint applies **only to `tz`**.
-It does not override shared parsing or `ZoneAmbiguityWarnings`. For a different
-interpretation in diff/dur/fmt, supply a numeric-offset-only date/time or first
-convert with `tz` using an IANA location or alias. Website adoption is a
-separate downstream change; these library and CLI changes do not update it.
+The `; set DTMATE_TZ_ALIASES=...` hint works for every command that warns.
+An alias replaces the fixed offset with the IANA zone, so it can change the
+result, not only silence the warning. Website adoption is a separate
+downstream change; these library and CLI changes do not update it.
 
 For example, on a UTC host:
 
@@ -385,6 +408,12 @@ For example, on a UTC host:
 $ dtmate fmt "Wed Dec  2 06:20:19 EST 2026" "%Y-%m-%dT%H:%M:%S %z %Z"
 warning: EST is ambiguous: using Eastern Standard Time (North America) (UTC-05:00), not Australian Eastern Standard Time (UTC+10); set DTMATE_TZ_ALIASES="EST=<IANA zone>" to override
 2026-12-02T06:20:19 -0500 EST
+
+$ DTMATE_TZ_ALIASES="EST=America/New_York" dtmate fmt "Wed Dec  2 06:20:19 EST 2026" "%Y-%m-%dT%H:%M:%S %z %Z"
+2026-12-02T06:20:19 -0500 EST
+
+$ DTMATE_TZ_ALIASES="CST=Asia/Shanghai" dtmate diff "2026-12-02 06:20:19 CST" "2026-12-02 06:20:19 UTC"
+8 hours
 ```
 
 The warning is stderr; the formatted date/time is stdout. Existing slash-date
@@ -486,6 +515,15 @@ Version 1.24.0 adds ambiguity diagnostics on stderr for successful `diff`,
 particular, `fmt` now emits zone warnings where 1.23.0 emitted none. Stdout,
 exit codes, and no-newline output are preserved. Library operations do not
 print these new diagnostics automatically; warning collection is opt-in.
+
+Version 1.25.0 applies `DTMATE_TZ_ALIASES` to `diff`, `dur`, and `fmt` as well
+as `tz`, so the override named in every ambiguity warning now works wherever
+the warning appears. With an alias set, those commands can produce different
+results than 1.24.0 (the abbreviation follows its IANA zone, including DST),
+and an invalid `DTMATE_TZ_ALIASES` now makes them exit with status 1 even when
+the input names no abbreviation. Library behavior without aliases is
+unchanged; `DiffWithAliases`, `DurWithAliases`, `ReformatWithAliases`, and
+`ZoneAmbiguityWarningsWithAliases` are new.
 
 ## Command Line Examples
 

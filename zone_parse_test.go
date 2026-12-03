@@ -32,7 +32,7 @@ func assertZoneParse(t *testing.T, source, wall, name string, offset int) {
 		t.Fatal(err)
 	}
 	wantInstant := neutral.Add(-time.Duration(offset) * time.Second)
-	parsed, err := parseDateTimeOrUnix(source)
+	parsed, err := parseDateTimeOrUnix(source, nil)
 	if err != nil {
 		t.Fatalf("parse %q: %v", source, err)
 	}

@@ -175,7 +175,7 @@ func TestReviewedZoneCoverage(t *testing.T) {
 				"Wed Dec  2 06:20:19 " + r.spelling + " 2026",
 				"Dec 2 06:20:19 " + r.spelling + " 2026",
 			} {
-				parsed, err := parseDateTimeOrUnix(input)
+				parsed, err := parseDateTimeOrUnix(input, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -183,7 +183,7 @@ func TestReviewedZoneCoverage(t *testing.T) {
 				if name != strings.ToUpper(r.spelling) || offset != r.primary || parsed.Format("2006-01-02 15:04:05") != "2026-12-02 06:20:19" {
 					t.Errorf("%q = %s, want original wall clock and %s offset %d", input, parsed, strings.ToUpper(r.spelling), r.primary)
 				}
-				roundTrip, err := parseDateTimeOrUnix(parsed.Format(time.UnixDate))
+				roundTrip, err := parseDateTimeOrUnix(parsed.Format(time.UnixDate), nil)
 				if err != nil || !roundTrip.Equal(parsed) {
 					t.Errorf("canonical round trip %q: %s, %v", parsed.Format(time.UnixDate), roundTrip, err)
 				}

@@ -17,12 +17,15 @@ const (
 	opSub
 )
 
+// Dur adds or subtracts a period from a date/time; Aliases maps
+// abbreviations to IANA zone names (see DurWithAliases)
 type Dur struct {
 	From         string
 	Period       string
 	Repeat       int
 	Until        string
 	OutputFormat string
+	Aliases      map[string]string
 }
 
 type OptionsDur func(*Dur)
@@ -80,6 +83,16 @@ func DurWithOutputFormat(outputFormat string) OptionsDur {
 	}
 }
 
+// DurWithAliases resolves the abbreviations in From and Until through
+// aliases (abbreviation to IANA zone, as returned by ParseZoneAliases) before
+// the built-in fixed definitions; an aliased abbreviation follows that zone's
+// DST rules
+func DurWithAliases(aliases map[string]string) OptionsDur {
+	return func(dur *Dur) {
+		dur.Aliases = aliases
+	}
+}
+
 func (dur *Dur) String() string {
 	return fmt.Sprintf("From:%v Period:%v Repeat:%v Until:%v OutputFormat:%v", dur.From, dur.Period, dur.Repeat, dur.Until, dur.OutputFormat)
 }
@@ -106,7 +119,7 @@ func (dur *Dur) addOrSub(op int) ([]string, error) {
 		return nil, fmt.Errorf("repeat & until are mutually exclusive")
 	}
 
-	from, err := parseDateTimeOrUnix(dur.From)
+	from, err := parseDateTimeOrUnix(dur.From, dur.Aliases)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +146,7 @@ func (dur *Dur) addOrSub(op int) ([]string, error) {
 			all = append(all, to)
 		}
 	default: // until
-		u, err := parseDateTimeOrUnix(dur.Until)
+		u, err := parseDateTimeOrUnix(dur.Until, dur.Aliases)
 		if err != nil {
 			return nil, err
 		}

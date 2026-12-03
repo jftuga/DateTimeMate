@@ -11,7 +11,9 @@ import (
 )
 
 // ZoneAliasesEnvVar names the environment variable holding pipe-delimited
-// abbreviation overrides, e.g. DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai"
+// abbreviation overrides, e.g. DTMATE_TZ_ALIASES="IST=Asia/Jerusalem|CST=Asia/Shanghai".
+// The library never reads it; the CLI parses it with ParseZoneAliases and
+// passes the map to every operation that parses date/times
 const ZoneAliasesEnvVar = "DTMATE_TZ_ALIASES"
 
 var (
@@ -168,18 +170,30 @@ func FormatUTCOffset(seconds int) string {
 // alias, custom definition, then the built-in fixed definition. It never
 // mutates either map and intentionally differs from target resolution.
 func (c *TimeZoneConverter) resolveSourceAbbreviation(token string) (zoneResolution, error) {
-	key := strings.ToUpper(token)
-	if alias, ok := c.Aliases[key]; ok {
-		loc, err := loadIANALocation(alias)
-		if err != nil {
-			return zoneResolution{}, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, key, alias)
-		}
-		return zoneResolution{location: loc, alias: alias}, nil
+	if resolved, ok, err := lookupAlias(c.Aliases, token); ok {
+		return resolved, err
 	}
+	key := strings.ToUpper(token)
 	if def, ok := c.ZoneAbbrevs[key]; ok {
 		return zoneResolution{location: time.FixedZone(key, def.Offset), definition: def}, nil
 	}
 	return resolveBuiltInAbbreviation(token)
+}
+
+// lookupAlias resolves token (case-insensitively) through an abbreviation to
+// IANA zone map; ok reports whether the map has an entry for token, and an
+// entry that does not name an IANA zone is an error rather than a fallthrough
+func lookupAlias(aliases map[string]string, token string) (resolved zoneResolution, ok bool, err error) {
+	key := strings.ToUpper(token)
+	target, ok := aliases[key]
+	if !ok {
+		return zoneResolution{}, false, nil
+	}
+	loc, err := loadIANALocation(target)
+	if err != nil {
+		return zoneResolution{}, true, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, key, target)
+	}
+	return zoneResolution{location: loc, alias: target}, true, nil
 }
 
 // sourceSuffix resolves an explicit trailing zone, preserving IANA and numeric
@@ -388,14 +402,10 @@ func (c *TimeZoneConverter) resolveLocation(zone string) (*time.Location, error)
 // resolveTargetZone retains target policy while recording the chosen fixed
 // definition or alias. Successful IANA/numeric fallback has no definition.
 func (c *TimeZoneConverter) resolveTargetZone(zone string) (zoneResolution, error) {
-	upper := strings.ToUpper(zone)
-	if target, ok := c.Aliases[upper]; ok {
-		loc, err := loadIANALocation(target)
-		if err != nil {
-			return zoneResolution{}, fmt.Errorf("%w: alias %s=%s does not name an IANA time zone", ErrInvalidTimezone, upper, target)
-		}
-		return zoneResolution{location: loc, alias: target}, nil
+	if resolved, ok, err := lookupAlias(c.Aliases, zone); ok {
+		return resolved, err
 	}
+	upper := strings.ToUpper(zone)
 	if def, ok := c.ZoneAbbrevs[upper]; ok {
 		return zoneResolution{location: time.FixedZone(upper, def.Offset), definition: def}, nil
 	}

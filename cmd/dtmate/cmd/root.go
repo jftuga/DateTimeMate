@@ -32,11 +32,18 @@ DATE PARSING
     4, 8, and 14 digits are a year, compact date, and compact date/time
 
 ZONE ABBREVIATIONS
-  explicit abbreviations use fixed primary offsets, independent of the host
-  diff, dur, fmt, and tz warn on stderr for ambiguous abbreviations after success
-  the DTMATE_TZ_ALIASES override hint applies only to tz
-  for another interpretation in diff/dur/fmt, use numeric-offset-only input
-    or first convert with tz using an IANA location or alias
+  an abbreviation such as EST means one fixed offset on every date and host:
+    EST is always UTC-05:00, even in July; list them with: dtmate tz -l
+  an ambiguous abbreviation (EST, CST, IST, ...) uses its primary meaning and
+    diff, dur, fmt, and tz warn on stderr after the command succeeds
+  DTMATE_TZ_ALIASES maps abbreviations to IANA zones for diff, dur, fmt, and tz;
+    separate entries with |, keys are case-insensitive:
+    export DTMATE_TZ_ALIASES="EST=America/New_York|IST=Asia/Jerusalem"
+  an aliased abbreviation does not warn and follows its zone's DST rules:
+    with EST=America/New_York, "2026-07-04 12:00:00 EST" is 12:00 EDT (UTC-04:00)
+  an invalid DTMATE_TZ_ALIASES makes those commands fail, even with no
+    abbreviation in the input
+  numeric offsets such as 2026-07-04T12:00:00-05:00 never warn or use aliases
 
 CONVERSION NOTES
   1 year equals 365.25 days

@@ -11,7 +11,6 @@ import (
 
 const cliEST = "warning: EST is ambiguous: using Eastern Standard Time (North America) (UTC-05:00), not Australian Eastern Standard Time (UTC+10); set DTMATE_TZ_ALIASES=\"EST=<IANA zone>\" to override\n"
 const cliPST = "warning: PST is ambiguous: using Pacific Standard Time (UTC-08:00), not Philippine Standard Time (UTC+8); set DTMATE_TZ_ALIASES=\"PST=<IANA zone>\" to override\n"
-const cliCST = "warning: CST is ambiguous: using Central Standard Time (North America) (UTC-06:00), not China Standard Time (UTC+8), Cuba Standard Time (UTC-5); set DTMATE_TZ_ALIASES=\"CST=<IANA zone>\" to override\n"
 
 // TestZoneWarningCLI exercises actual process exits and separates stdout from
 // stderr. A fresh binary avoids shared Cobra flags and os.Exit in the runner.
@@ -54,11 +53,20 @@ func TestZoneWarningCLI(t *testing.T) {
 		{name: "fmt no newline", args: []string{"fmt", est, fmtSpec, "-n"}, stdout: "2026-12-02T06:20:19 -0500 EST", stderr: cliEST},
 		{name: "fmt formatting fails", args: []string{"fmt", est, "%Q"}, errorContains: "failed to compile format"},
 		{name: "fmt contradiction", args: []string{"fmt", "2026-12-02 06:20:19 +0100 EST", fmtSpec}, errorContains: "source names both"},
-		{name: "help alias scope", args: []string{"--help-all"}, stdoutContains: "override hint applies only to tz"},
-		{name: "list zone alias scope", args: []string{"tz", "--list-zones"}, stdoutContains: "for tz only"},
-		{name: "version", args: []string{"--version"}, stdout: "dtmate version 1.24.0\nhttps://github.com/jftuga/DateTimeMate\n"},
+		{name: "help alias scope", args: []string{"--help-all"}, stdoutContains: "DTMATE_TZ_ALIASES maps abbreviations to IANA zones for diff, dur, fmt, and tz"},
+		{name: "list zone alias scope", args: []string{"tz", "--list-zones"}, stdoutContains: "for diff, dur, fmt, and tz"},
+		{name: "version", args: []string{"--version"}, stdout: "dtmate version 1.25.0\nhttps://github.com/jftuga/DateTimeMate\n"},
 		{name: "fmt list", args: []string{"fmt", "--list"}, stdoutContains: "%Z  the time zone name"},
-		{name: "fmt ignores aliases", args: []string{"fmt", "2026-12-02 06:20:19 CST", fmtSpec}, aliases: "CST=Asia/Shanghai", stdout: "2026-12-02T06:20:19 -0600 CST\n", stderr: cliCST},
+		{name: "fmt alias", args: []string{"fmt", "2026-12-02 06:20:19 CST", fmtSpec}, aliases: "CST=Asia/Shanghai", stdout: "2026-12-02T06:20:19 +0800 CST\n"},
+		{name: "fmt alias follows DST", args: []string{"fmt", "2026-07-04 12:00:00 EST", fmtSpec}, aliases: "EST=America/New_York", stdout: "2026-07-04T12:00:00 -0400 EDT\n"},
+		{name: "fmt invalid alias", args: []string{"fmt", "2026-12-02 06:20:19", fmtSpec}, aliases: "CST=Invalid/Nowhere", errorContains: "DTMATE_TZ_ALIASES: invalid alias"},
+		{name: "diff alias", args: []string{"diff", "Thu Dec  3 07:47:42 EST 2026", "Thu Dec  3 07:46:19 EST 2026"}, aliases: "EST=America/New_York", stdout: "-1 minute 23 seconds\n"},
+		{name: "diff alias changes result", args: []string{"diff", "2026-12-02 06:20:19 CST", "2026-12-02 06:20:19 UTC"}, aliases: "CST=Asia/Shanghai", stdout: "8 hours\n"},
+		{name: "diff alias leaves other warnings", args: []string{"diff", est, "2026-12-02 06:20:19 PST"}, aliases: "EST=America/New_York", stdout: "3 hours\n", stderr: cliPST},
+		{name: "diff stdin alias", args: []string{"diff", "--stdin"}, stdin: est + "\n2026-12-02 07:20:19 EST\n", aliases: "EST=America/New_York", stdout: "1 hour\n"},
+		{name: "diff invalid alias", args: []string{"diff", "2026-12-02", "2026-12-03"}, aliases: "EST", errorContains: "DTMATE_TZ_ALIASES: invalid alias"},
+		{name: "dur alias from and until", args: []string{"dur", "2026-03-08 01:30:00 EST", "1h", "-a", "-u", "2026-03-08 03:30:00 EST"}, aliases: "EST=America/New_York", stdout: "2026-03-08 03:30:00 -0400 EDT\n"},
+		{name: "dur invalid alias", args: []string{"dur", "2026-12-02", "1h", "-a"}, aliases: "EST=Invalid/Nowhere", errorContains: "DTMATE_TZ_ALIASES: invalid alias"},
 		{name: "fmt slash warning once", args: []string{"fmt", "01/02/2026 06:20:19", "%F"}, stdout: "2026-01-02\n", stderr: "warning: \"01/02/2026 06:20:19\" is ambiguous: interpreting as month/day/year; set DTMATE_DATE_ORDER=DMY to override\n"},
 		{name: "fmt numeric no inferred warning", args: []string{"fmt", "2026-12-02T06:20:19-05:00", "%F %T %z"}, host: "America/New_York", stdout: "2026-12-02 06:20:19 -0500\n"},
 		{name: "fmt local EST no inferred warning", args: []string{"fmt", "2026-12-02 06:20:19", fmtSpec}, host: "America/New_York", stdout: "2026-12-02T06:20:19 -0500 EST\n"},
