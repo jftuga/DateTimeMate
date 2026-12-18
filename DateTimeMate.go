@@ -14,16 +14,19 @@ import (
 	"github.com/lestrrat-go/strftime"
 )
 
-// ReadmeMd is the project README, embedded here (next to the file at the
-// module root) because go:embed cannot reference parent directories from
-// the cmd package; the CLI extracts its -e examples from it.
+// ReadmeMd is the project README.
 //
 //go:embed README.md
 var ReadmeMd string
 
+// CommandLineExamples is the text displayed by dtmate --examples.
+//
+//go:embed docs/examples.txt
+var CommandLineExamples string
+
 const (
 	ModName    string = "DateTimeMate"
-	ModVersion string = "1.26.0"
+	ModVersion string = "1.26.1"
 	ModUrl     string = "https://github.com/jftuga/DateTimeMate"
 )
 

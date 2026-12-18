@@ -2,10 +2,10 @@ package cmd
 
 import (
 	"fmt"
+	"os"
+
 	DateTimeMate "github.com/jftuga/DateTimeMate"
 	"github.com/spf13/cobra"
-	"os"
-	"regexp"
 )
 
 const extendedHelp string = `
@@ -84,7 +84,6 @@ var rootCmd = &cobra.Command{
 var optRootNoNewline bool
 var optRootShowExamples bool
 var optRootHelpAll bool
-var readmeExamplesRegex = regexp.MustCompile(`(?ms)## Command Line Examples.*?shell\n(.*?)` + "```")
 
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
@@ -106,14 +105,6 @@ func init() {
 	rootCmd.SetUsageTemplate(rootCmd.UsageTemplate() + "\nUse \"dtmate --help-all\" for duration syntax, brief units, and conversion notes.\n")
 }
 
-func extractReadmeExamples(markdown string) string {
-	matches := readmeExamplesRegex.FindStringSubmatch(markdown)
-	if len(matches) == 2 {
-		return matches[1]
-	}
-	return "[Internal Error] Unable to output examples. Check the extractReadmeExamples() function."
-}
-
 func ShowExamples() {
-	fmt.Println(extractReadmeExamples(DateTimeMate.ReadmeMd))
+	fmt.Println(DateTimeMate.CommandLineExamples)
 }
