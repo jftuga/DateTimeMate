@@ -39,10 +39,11 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * * 42 weeks 4 days 6 hours 43 minutes 21 seconds
 * convert weeks, days, hours, minutes, seconds to just seconds, with brief output format: `dtmate conv "42 weeks 4 days 6 hours 43 minutes 21 seconds" seconds -b`
 * * 25771401s
+* convert several durations at once, with the target units last: `dtmate conv 90m 2h -30m hm`
 </details>
 
 <details>
-<summary>5. Add or subtract two durations, even when expressed in different units?</summary>
+<summary>5. Add or subtract two or more durations, even when expressed in different units?</summary>
 
 * add: `dtmate durmath "1 hour 30 minutes" "45 minutes" -a`
 * * `2 hours 15 minutes`
@@ -50,6 +51,9 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 * * `-15 minutes`
 * same input, always absolute with the `-A` option: `dtmate durmath "45 minutes" "1 hour" -s -A`
 * * `15 minutes`
+* more than two durations: `dtmate durmath 1h30m 45m 10m -a`
+* * `2 hours 25 minutes`
+* * with `-s`, the second and later durations are all subtracted from the first
 </details>
 
 <details>
@@ -61,10 +65,11 @@ The command-line program, `dtmate` *(along with the golang package)* allows you 
 </details>
 
 <details>
-<summary>7. Convert a date/time from one time zone to another?</summary>
+<summary>7. Convert a date/time from one time zone to one or more others?</summary>
 
 `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York`
 * answer: `2024-01-15 07:00:00 -0500 EST`
+* several targets, one result per line: `dtmate tz "2024-01-15 12:00:00 UTC" America/New_York JST Europe/Paris`
 * zones can be given in multiple styles:
 * * IANA names such as `America/New_York`, `Asia/Kolkata`, `Australia/Eucla` *(preferred; these are DST aware and case-insensitive)*
 * * abbreviations such as `EST`, `JST`, `pst` *(case-insensitive, fixed offsets)*
@@ -139,6 +144,11 @@ DateTimeMate.ConvWithTarget(target))
 newDuration, err := conv.ConvertDuration()
 if err != nil { ... }
 fmt.Println("new duration:", newDuration) // 56 days 23 hours 29 minutes 13 seconds
+
+// convert several sources with the same settings; conv.Source is ignored
+durations, err := conv.ConvertDurations("36h", "90m")
+if err != nil { ... }
+fmt.Println(durations) // [1 day 12 hours 1 hour 30 minutes]
 ```
 </details>
 
@@ -169,6 +179,15 @@ fmt.Println(sum) // 2 hours 15 minutes
 difference, err := dm.Sub()
 if err != nil { ... }
 fmt.Println(difference) // 45 minutes
+
+// further operands are added, or subtracted from the first
+dm = DateTimeMate.NewDurMath(
+	DateTimeMate.DurMathWithFirst("8h"),
+	DateTimeMate.DurMathWithSecond("45m"),
+	DateTimeMate.DurMathWithOthers("10m", "5m"))
+difference, err = dm.Sub()
+if err != nil { ... }
+fmt.Println(difference) // 7 hours
 ```
 </details>
 
@@ -181,6 +200,13 @@ conv := DateTimeMate.NewTimeZoneConverter(
 result, err := conv.ConvertTimeZone("2024-01-15 12:00:00 UTC", "America/New_York")
 if err != nil { ... }
 fmt.Println(result.Format("2006-01-02 15:04:05 MST")) // 2024-01-15 07:00:00 EST
+
+// convert to several zones; results are in the order of the targets
+results, err := conv.ConvertTimeZones("2024-01-15 12:00:00 UTC", "America/New_York", "JST")
+if err != nil { ... }
+for _, r := range results {
+	fmt.Println(r.Format("15:04 MST")) // 07:00 EST, then 21:00 JST
+}
 
 // pin ambiguous abbreviations to a specific IANA zone
 aliases, err := DateTimeMate.ParseZoneAliases("IST=Asia/Jerusalem")
@@ -229,7 +255,8 @@ fmt.Println(DateTimeMate.ZoneAmbiguityWarningsWithAliases("2026-07-04 12:00:00 E
 
 `DiffWithAliases` and `DurWithAliases` take the same map. After a successful
 `ConvertTimeZone`, use that converter's `Warnings(source, target)` method to
-honor its aliases and custom definitions.
+honor its aliases and custom definitions; after `ConvertTimeZones`, use
+`WarningsForZones(source, targets...)`.
 
 </details>
 
@@ -249,13 +276,13 @@ Usage:
   dtmate [command]
 
 Available Commands:
-  conv        Convert a duration from group of units to another
+  conv        Convert durations from one group of units to another
   diff        Output the difference between two date/times
   dur         Output a date/time when given a starting date/time and duration
-  durmath     Add or subtract two durations
+  durmath     Add or subtract two or more durations
   fmt         Reformat a date/time
   help        Help about any command
-  tz          Convert a date/time from one time zone to another
+  tz          Convert a date/time from one time zone to one or more others
 
 Flags:
   -e, --examples    show command-line examples
@@ -278,6 +305,23 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 
 **Note:** The `-n` switch along with `-r` will emit a comma-delimited output
 * * Example: `dtmate dur now 1h -a -n -r 3`
+* * The same applies to `conv` with several sources and `tz` with several targets
+
+**Note:** `conv`, `durmath`, and `tz` accept more than two arguments:
+
+* `conv [source]... [target]` converts each source; the target units come last
+* `durmath [duration1] [duration2]...` adds every duration, or subtracts the
+  second and later ones from the first
+* `tz [date/time] [target]...` converts one date/time to each target zone
+* Results are printed in argument order. If any argument is invalid, the
+  command prints nothing to stdout, identifies the bad argument on stderr,
+  and exits with status 1.
+* Quote values that contain spaces. `dtmate tz 12:00 UTC JST` converts 12:00
+  *local* time to UTC and JST, not 12:00 UTC to JST, so `tz` warns when it is
+  given several targets and a date/time without a zone.
+  These are valid input, so they do not warn: `dtmate durmath 1h 30m 45m -s`
+  means 1h - 30m - 45m, not 1h30m - 45m, and `dtmate conv 1h 30m m` prints
+  60 minutes and 30 minutes, not 90 minutes.
 
 ## Date and Duration Parsing Notes
 
@@ -377,7 +421,7 @@ After a successful operation, `diff`, `dur`, `fmt`, and `tz` print
 `warning: <message>` to stderr for explicitly supplied ambiguous abbreviations.
 Each distinct warning appears once. `diff` considers start then end, including
 stdin input; `dur` considers from then until, without repeating warnings per
-output row; `fmt` considers its source; `tz` reports its target first, then
+output row; `fmt` considers its source; `tz` reports its targets first, then
 source fields. The whole operation must succeed, including optional conversion,
 all duration iterations, and formatting. `fmt --list` does not warn.
 
@@ -393,9 +437,12 @@ parsing (`Reformat`, diff, and dur); `ZoneAmbiguityWarningsWithAliases(source,
 aliases)` is its counterpart for operations given aliases. `TimeZoneConverter.Warnings(source, target)`
 uses that converter's source and target policies. Both helpers are quiet,
 return distinct warnings in the order above, and return nil when parsing or
-conversion fails or there are no warnings. **Check the operation's error
-first:** a nil warning list is not a validity check. Quiet parsing does not
-repeat the separate slash-date order warning.
+conversion fails or there are no warnings.
+`TimeZoneConverter.WarningsForZones(source, targets...)` does the same for
+several targets, and also warns about a source that names no zone, unless it
+is a relative word or a Unix timestamp. **Check the operation's error first:**
+a nil warning list is not a validity check. Quiet parsing does not repeat the
+separate slash-date order warning.
 
 The `; set DTMATE_TZ_ALIASES=...` hint works for every command that warns.
 An alias replaces the fixed offset with the IANA zone, so it can change the
@@ -524,6 +571,11 @@ and an invalid `DTMATE_TZ_ALIASES` now makes them exit with status 1 even when
 the input names no abbreviation. Library behavior without aliases is
 unchanged; `DiffWithAliases`, `DurWithAliases`, `ReformatWithAliases`, and
 `ZoneAmbiguityWarningsWithAliases` are new.
+
+Version 1.26.0 accepts several arguments in `conv`, `durmath`, and `tz`, where
+more than two was previously an error. Valid two-argument commands are
+unchanged. `ConvertTimeZones`, `WarningsForZones`, `ConvertDurations`, and
+`DurMathWithOthers` are new, and `DurMath` has a new `Others` field.
 
 ## Command Line Examples
 
@@ -696,6 +748,14 @@ $ dtmate durmath "45 minutes" "1 hour" -s -A
 $ dtmate durmath "1 week" "3 days 12 hours" -s
 3 days 12 hours
 
+# add more than two durations
+$ dtmate durmath 1h30m 45m 10m -a
+2 hours 25 minutes
+
+# subtract the second and later durations from the first
+$ dtmate durmath 8h 45m 10m -s
+7 hours 5 minutes
+
 # convert the result to specific target units
 $ dtmate durmath "1 day" "90 minutes" -s -c minutes
 1350 minutes
@@ -721,6 +781,12 @@ $ dtmate conv 42W4D6h43m21s seconds -b
 # show the smallest unit with decimal places, rounded
 $ dtmate conv "1 hour 30 minutes" hours -d 1
 1.5 hours
+
+# convert several durations, with the target units last
+$ dtmate conv 90m 2h -30m hm
+1 hour 30 minutes
+2 hours
+-30 minutes
 
 ########################### "dtmate fmt" examples ###########################
 
@@ -773,6 +839,12 @@ $ DTMATE_DATE_ORDER=DMY dtmate fmt 01/02/2024 "%F"
 # convert using IANA zone names (preferred; these are DST aware)
 $ dtmate tz "2024-01-15 12:00:00 UTC" America/New_York
 2024-01-15 07:00:00 -0500 EST
+
+# convert to several time zones at once
+$ dtmate tz "2024-01-15 12:00:00 UTC" America/New_York JST Europe/Paris
+2024-01-15 07:00:00 -0500 EST
+2024-01-15 21:00:00 +0900 JST
+2024-01-15 13:00:00 +0100 CET
 
 # the same source in July automatically yields daylight time
 $ dtmate tz "2024-07-04 08:00:00 EDT" Europe/Paris

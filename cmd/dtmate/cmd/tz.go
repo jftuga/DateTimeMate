@@ -18,13 +18,15 @@ var optTzForce bool
 var optTzFormat string
 
 var tzCmd = &cobra.Command{
-	Use:   "tz [date/time] [target time zone]",
-	Short: "Convert a date/time from one time zone to another",
+	Use:   "tz [date/time] [target time zone]...",
+	Short: "Convert a date/time from one time zone to one or more others",
+	Example: `  dtmate tz "2024-01-15 12:00:00 UTC" America/New_York
+  dtmate tz "2024-01-15 12:00:00 UTC" America/New_York JST Europe/Paris`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if optTzListZones || optTzListIANA {
 			return cobra.NoArgs(cmd, args)
 		}
-		return cobra.ExactArgs(2)(cmd, args)
+		return cobra.MinimumNArgs(2)(cmd, args)
 	},
 	Run: func(cmd *cobra.Command, args []string) {
 		if optTzListZones {
@@ -35,7 +37,7 @@ var tzCmd = &cobra.Command{
 			listIANAZones()
 			return
 		}
-		outputTzConversion(args[0], args[1])
+		outputTzConversions(args[0], args[1:])
 	},
 }
 
@@ -70,22 +72,32 @@ func newTimeZoneConverter() *DateTimeMate.TimeZoneConverter {
 // a tz source, so output can be fed back in
 const tzOutputLayout = "2006-01-02 15:04:05 -0700 MST"
 
-// tzResult converts source to target and renders the result in
+// tzResults converts source to each target and renders the results in
 // tzOutputLayout, or with the strftime format when one is given
-func tzResult(tz *DateTimeMate.TimeZoneConverter, source, target, format string) (string, error) {
-	result, err := tz.ConvertTimeZone(source, target)
+func tzResults(tz *DateTimeMate.TimeZoneConverter, source string, targets []string, format string) ([]string, error) {
+	converted, err := tz.ConvertTimeZones(source, targets...)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if format == "" {
-		return result.Format(tzOutputLayout), nil
+	results := make([]string, len(converted))
+	for i, t := range converted {
+		if format == "" {
+			results[i] = t.Format(tzOutputLayout)
+			continue
+		}
+		results[i], err = DateTimeMate.FormatTime(t, format)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return DateTimeMate.FormatTime(result, format)
+	return results, nil
 }
 
-func outputTzConversion(source, target string) {
+// outputTzConversions prints source in each target time zone, in order; any
+// invalid target fails the command
+func outputTzConversions(source string, targets []string) {
 	tz := newTimeZoneConverter()
-	formatted, err := tzResult(tz, source, target, optTzFormat)
+	results, err := tzResults(tz, source, targets, optTzFormat)
 	if err != nil {
 		if errors.Is(err, DateTimeMate.ErrPre1970) {
 			fmt.Fprintln(os.Stderr, err, "(use --force to convert anyway)")
@@ -94,14 +106,10 @@ func outputTzConversion(source, target string) {
 		}
 		os.Exit(1)
 	}
-	for _, warning := range tz.Warnings(source, target) {
+	for _, warning := range tz.WarningsForZones(source, targets...) {
 		fmt.Fprintln(os.Stderr, "warning:", warning)
 	}
-	if optRootNoNewline {
-		fmt.Print(formatted)
-	} else {
-		fmt.Println(formatted)
-	}
+	printResults(results)
 }
 
 func listZones() {

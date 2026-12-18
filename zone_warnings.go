@@ -41,6 +41,16 @@ func ambiguityWarning(token string, definition ZoneDefinition) string {
 		upper, definition.Description, FormatUTCOffset(definition.Offset), definition.Ambiguous, ZoneAliasesEnvVar, upper)
 }
 
+// zonelessWarning reports a date/time that was read as local time because it
+// names no zone; relative words and Unix timestamps are unaffected by a zone
+// and yield an empty string.
+func zonelessWarning(source string, parsed parsedDateTime) string {
+	if len(parsed.zones) > 0 || isUnixTimestamp(source) || ConvertRelativeDateToActual(source) != source {
+		return ""
+	}
+	return fmt.Sprintf("%q has no time zone: using local time", source)
+}
+
 // appendDistinctWarning preserves order and nil when there are no warnings.
 func appendDistinctWarning(warnings []string, message string) []string {
 	if message != "" && !slices.Contains(warnings, message) {

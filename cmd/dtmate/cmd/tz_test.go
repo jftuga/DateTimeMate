@@ -26,6 +26,15 @@ func newTestTzConverter(t *testing.T, force bool) *DateTimeMate.TimeZoneConverte
 	return newTimeZoneConverter()
 }
 
+// tzResult renders the conversion of source to a single target
+func tzResult(tz *DateTimeMate.TimeZoneConverter, source, target, format string) (string, error) {
+	results, err := tzResults(tz, source, []string{target}, format)
+	if err != nil {
+		return "", err
+	}
+	return results[0], nil
+}
+
 func TestTzResult(t *testing.T) {
 	tz := newTestTzConverter(t, false)
 	tests := []struct {
@@ -159,7 +168,7 @@ func TestTzArgs(t *testing.T) {
 	}{
 		{name: "source and target", args: []string{"12:00 UTC", "EST"}},
 		{name: "missing target", args: []string{"12:00 UTC"}, wantErr: true},
-		{name: "too many args", args: []string{"12:00", "UTC", "EST"}, wantErr: true},
+		{name: "several targets", args: []string{"12:00 UTC", "JST", "EST"}},
 		{name: "list zones", listZones: true},
 		{name: "list zones with args", listZones: true, args: []string{"12:00 UTC", "EST"}, wantErr: true},
 		{name: "list iana", listIANA: true},
