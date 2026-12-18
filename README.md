@@ -365,6 +365,18 @@ Use "dtmate --help-all" for duration syntax, brief units, and conversion notes.
 * **Out-of-range date/times** such as `2024-02-30` or `08:61:00` are
   rejected instead of being silently normalized, and empty input is
   rejected instead of being read as the current time.
+* **Times skipped by a clock change** are rejected too. When daylight saving
+  time starts in New York, clocks go from 02:00 to 03:00, so
+  `2024-03-10 02:30:00` never happens there and is an error. This applies to
+  local time, to a trailing IANA zone in `tz`, and to abbreviations mapped with
+  `DTMATE_TZ_ALIASES`; times with a numeric offset or a fixed abbreviation are
+  unaffected. A date without a time means the start of that day, which is
+  01:00 where the clocks skip midnight, such as `2024-09-08` in Santiago, and
+  the first midnight where the clocks go back over it.
+* * When adding or subtracting years, weeks, or days in `dur` lands on a skipped
+    time, the result is the first time after the clock change. With `-r` or
+    `-u`, later results return to the original time of day, unless the
+    duration also has smaller units or fractional amounts.
 * **Pure integers** parse by digit count: 10 digits are Unix seconds, 13 are
   Unix milliseconds, while 4, 8, and 14 digits are a year (`2024`), a compact
   date (`20240101`), and a compact date/time (`20240101080102`); 11, 12, and
@@ -573,9 +585,21 @@ unchanged; `DiffWithAliases`, `DurWithAliases`, `ReformatWithAliases`, and
 `ZoneAmbiguityWarningsWithAliases` are new.
 
 Version 1.26.0 accepts several arguments in `conv`, `durmath`, and `tz`, where
-more than two was previously an error. Valid two-argument commands are
-unchanged. `ConvertTimeZones`, `WarningsForZones`, `ConvertDurations`, and
-`DurMathWithOthers` are new, and `DurMath` has a new `Others` field.
+more than two was previously an error. `ConvertTimeZones`, `WarningsForZones`,
+`ConvertDurations`, and `DurMathWithOthers` are new, and `DurMath` has a new
+`Others` field. It also fixes these bugs, which changes some results:
+
+* Times skipped by a clock change are rejected instead of being shifted, and a
+  date without a time is the start of that day even where the clocks change at
+  midnight.
+* Adding or subtracting years, weeks, or days in `dur` no longer moves a result
+  back, possibly to the previous day, when it lands on a skipped time, and
+  results after it with `-r` or `-u` keep the original time of day.
+* `--add=false` or `--sub=false` on its own is an error in `dur` and `durmath`
+  instead of subtracting.
+* Leading whitespace in a `conv` source no longer changes what a minus sign
+  applies to: `" -1h30m"` is -90 minutes, as `"-1h30m"` already was. More than
+  one leading minus sign, such as `--1h30m`, is an error.
 
 ## Command Line Examples
 

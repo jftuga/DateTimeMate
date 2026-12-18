@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"github.com/jftuga/DateTimeMate"
 	"os"
@@ -16,8 +17,12 @@ var durCmd = &cobra.Command{
 	Example: `  dtmate dur now 1D2h -a
   dtmate dur today 7h10m -a -u tomorrow`,
 	Args: cobra.MatchAll(cobra.ExactArgs(2)),
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireOperation(optDurAdd, optDurSub); err != nil {
+			return err
+		}
 		outputDur(args[0], args[1], optDurUntil, optDurFormat, optDurRepeat)
+		return nil
 	},
 }
 
@@ -40,6 +45,15 @@ func init() {
 	durCmd.MarkFlagsMutuallyExclusive("add", "sub")
 	durCmd.MarkFlagsMutuallyExclusive("repeat", "until")
 	durCmd.SetFlagErrorFunc(negativeDurationHint("dur", "Use -s/--sub to subtract, e.g.:\n  dtmate dur now 1h -s"))
+}
+
+// requireOperation rejects --add=false or --sub=false on its own. Cobra's flag
+// groups only check that one of the flags was given, not that it is true.
+func requireOperation(add, sub bool) error {
+	if !add && !sub {
+		return errors.New("no operation selected: use -a/--add or -s/--sub")
+	}
+	return nil
 }
 
 // negativeDurationHint returns a cobra flag-error function for the given verb

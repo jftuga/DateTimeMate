@@ -2,13 +2,16 @@
 // time.Time. It replaces the arithmetic portion of
 // github.com/golang-module/carbon: years, weeks, and days use the
 // calendar-aware, overflow-normalizing time.Time.AddDate (Feb 29 + 1 year =
-// Mar 1), while hours through nanoseconds use the absolute time.Time.Add.
+// Mar 1), while hours through nanoseconds use the absolute time.Time.Add. A
+// calendar result that a clock change skips becomes the first time after it.
 package datecalc
 
 import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/jftuga/DateTimeMate/internal/wallclock"
 )
 
 // clockUnits are the units applied as absolute durations via time.Time.Add.
@@ -27,11 +30,11 @@ var clockUnits = map[string]time.Duration{
 func Apply(t time.Time, unit string, n int, sign int) (time.Time, error) {
 	switch unit {
 	case "year":
-		return t.AddDate(sign*n, 0, 0), nil
+		return addDate(t, sign*n, 0), nil
 	case "week":
-		return t.AddDate(0, 0, sign*n*7), nil
+		return addDate(t, 0, sign*n*7), nil
 	case "day":
-		return t.AddDate(0, 0, sign*n), nil
+		return addDate(t, 0, sign*n), nil
 	}
 	if d, ok := clockUnits[unit]; ok {
 		// the multiplication below is int64 nanoseconds, which silently
@@ -43,4 +46,16 @@ func Apply(t time.Time, unit string, n int, sign int) (time.Time, error) {
 		return t.Add(time.Duration(sign*n) * d), nil
 	}
 	return t, fmt.Errorf("unknown unit: %q", unit)
+}
+
+// addDate adds years and days on the calendar, then finds that date and time
+// of day in t's location.
+func addDate(t time.Time, years, days int) time.Time {
+	return wallclock.Forward(wallclock.Fields(t).AddDate(years, 0, days), t.Location())
+}
+
+// IsCalendarUnit reports whether Apply treats unit as a calendar unit, whose
+// length in hours varies with clock changes.
+func IsCalendarUnit(unit string) bool {
+	return unit == "year" || unit == "week" || unit == "day"
 }

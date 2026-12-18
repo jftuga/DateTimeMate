@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jftuga/DateTimeMate/internal/dtparse"
+	"github.com/jftuga/DateTimeMate/internal/wallclock"
 )
 
 type sourceZoneKind int
@@ -125,8 +126,11 @@ func resolveParsedZones(raw dtparse.Result, options parseOptions) (parsedDateTim
 	if numericIndex >= 0 {
 		first = numericIndex
 	}
-	wall := raw.Time
-	parsed := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), locations[first])
+	// an abbreviation aliased to an IANA zone can name a skipped time
+	parsed, err := wallclock.Exact(raw.Time, locations[first])
+	if err != nil {
+		return parsedDateTime{}, err
+	}
 	// Numeric fields take precedence only in establishing the instant, never in
 	// overriding a contradictory definition. The last agreeing field supplies
 	// the display location, preserving canonical abbreviation output.
@@ -178,7 +182,7 @@ func parseCompleteZoned(source string, options parseOptions) (parsedDateTime, bo
 // uses loc; strict and fallback zoned layouts use the same provenance resolver.
 func parseDateTimeDetailed(source string, loc *time.Location, options parseOptions) (parsedDateTime, error) {
 	for _, layout := range wallClockLayouts {
-		t, err := time.ParseInLocation(layout, source, loc)
+		t, err := dtparse.ParseWallClock(layout, source, loc)
 		if err == nil {
 			return parsedDateTime{time: t}, nil
 		}
