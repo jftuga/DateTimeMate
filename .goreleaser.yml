@@ -60,6 +60,7 @@ archives:
     files:
       - LICENSE
       - README.md
+      - docs/*
 
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}--checksums.txt"

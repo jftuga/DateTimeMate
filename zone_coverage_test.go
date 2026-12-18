@@ -28,7 +28,7 @@ type reviewedZoneObservation struct {
 // [2026-01-01T00:00:00Z, 2027-01-01T00:00:00Z), from Go 1.27.4's archive:
 // SHA-256 b2d18a7c8fa8142097a48c99609fb3c92db5ee98bc740294e57eab8ae9f94779.
 // Primary offsets are independent expectations, not derived from definitions.
-// See README's coverage provenance before editing these reviewed observations.
+// See docs/zone-coverage.md before editing these reviewed observations.
 var reviewed2026Zones = []reviewedZoneObservation{
 	{"ACDT", 37800, "Australia/Adelaide", 37800, false},
 	{"ACST", 34200, "Australia/Adelaide", 34200, false},
