@@ -92,13 +92,5 @@ func outputDur(from, duration, until, format string, repeat int) {
 	}
 
 	printSourceZoneWarnings(aliases, from, until)
-	delim := "\n"
-	if optRootNoNewline {
-		delim = ","
-	}
-	output := strings.Join(allResults, delim)
-	fmt.Print(output)
-	if !optRootNoNewline {
-		fmt.Println()
-	}
+	printResults(allResults)
 }

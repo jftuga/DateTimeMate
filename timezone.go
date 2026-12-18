@@ -100,33 +100,75 @@ func ParseZoneAliases(spec string) (map[string]string, error) {
 // zone-less input is interpreted locally. After checking the returned error,
 // callers may use Warnings to collect ambiguity diagnostics without printing.
 func (c *TimeZoneConverter) ConvertTimeZone(sourceTime string, targetZone string) (time.Time, error) {
-	parsed, target, err := c.prepareConversion(sourceTime, targetZone, false)
+	results, err := c.ConvertTimeZones(sourceTime, targetZone)
 	if err != nil {
 		return time.Time{}, err
 	}
-	return parsed.time.In(target.location), nil
+	return results[0], nil
+}
+
+// ConvertTimeZones converts one date/time to each target time zone, following
+// the same rules as ConvertTimeZone. The source is parsed once, so every
+// result is the same instant even for a source such as "now". Results are in
+// the order of the targets. Any invalid target fails the whole call with nil
+// results. At least one target is required. After checking the returned error,
+// callers may use WarningsForZones to collect diagnostics without printing.
+func (c *TimeZoneConverter) ConvertTimeZones(sourceTime string, targetZones ...string) ([]time.Time, error) {
+	parsed, targets, err := c.prepareConversion(sourceTime, targetZones, false)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]time.Time, len(targets))
+	for i, target := range targets {
+		results[i] = parsed.time.In(target.location)
+	}
+	return results, nil
+}
+
+// checkConversionInput rejects an empty source, a missing target list, and
+// empty targets, giving the position of an empty target among several.
+func checkConversionInput(sourceTime string, targetZones []string) error {
+	if strings.TrimSpace(sourceTime) == "" {
+		return ErrEmptyInput
+	}
+	if len(targetZones) == 0 {
+		return fmt.Errorf("%w: no target time zones specified", ErrEmptyInput)
+	}
+	for i, zone := range targetZones {
+		if strings.TrimSpace(zone) != "" {
+			continue
+		}
+		if len(targetZones) > 1 {
+			return fmt.Errorf("target time zone %d: %w", i+1, ErrEmptyInput)
+		}
+		return ErrEmptyInput
+	}
+	return nil
 }
 
 // prepareConversion is the shared validation path for conversion and quiet
 // warnings, including empty input, pre-1970 restrictions, and target policy.
-func (c *TimeZoneConverter) prepareConversion(sourceTime, targetZone string, quiet bool) (parsedDateTime, zoneResolution, error) {
-	sourceTime = strings.TrimSpace(sourceTime)
-	targetZone = strings.TrimSpace(targetZone)
-	if sourceTime == "" || targetZone == "" {
-		return parsedDateTime{}, zoneResolution{}, ErrEmptyInput
+func (c *TimeZoneConverter) prepareConversion(sourceTime string, targetZones []string, quiet bool) (parsedDateTime, []zoneResolution, error) {
+	if err := checkConversionInput(sourceTime, targetZones); err != nil {
+		return parsedDateTime{}, nil, err
 	}
+	sourceTime = strings.TrimSpace(sourceTime)
 	parsed, err := c.parseSourceTimeDetailed(sourceTime, quiet)
 	if err != nil {
-		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("failed to parse source time: %w", err)
+		return parsedDateTime{}, nil, fmt.Errorf("failed to parse source time: %w", err)
 	}
 	if parsed.time.Year() < 1970 && !c.AllowPre1970 {
-		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("%w: %s", ErrPre1970, sourceTime)
+		return parsedDateTime{}, nil, fmt.Errorf("%w: %s", ErrPre1970, sourceTime)
 	}
-	target, err := c.resolveTargetZone(targetZone)
-	if err != nil {
-		return parsedDateTime{}, zoneResolution{}, fmt.Errorf("failed to resolve target timezone %q: %w", targetZone, err)
+	targets := make([]zoneResolution, len(targetZones))
+	for i, zone := range targetZones {
+		zone = strings.TrimSpace(zone)
+		targets[i], err = c.resolveTargetZone(zone)
+		if err != nil {
+			return parsedDateTime{}, nil, fmt.Errorf("failed to resolve target timezone %q: %w", zone, err)
+		}
 	}
-	return parsed, target, nil
+	return parsed, targets, nil
 }
 
 // Warnings returns distinct ambiguity warnings for a successful conversion,
@@ -135,11 +177,27 @@ func (c *TimeZoneConverter) prepareConversion(sourceTime, targetZone string, qui
 // It is quiet and returns nil when conversion would fail; callers must check
 // ConvertTimeZone's error before collecting warnings.
 func (c *TimeZoneConverter) Warnings(sourceTime, targetZone string) []string {
-	parsed, target, err := c.prepareConversion(sourceTime, targetZone, true)
+	return c.WarningsForZones(sourceTime, targetZone)
+}
+
+// WarningsForZones is Warnings for a successful ConvertTimeZones call: targets
+// in order, then source fields. With more than one target it also warns about
+// a date/time that names no zone and so was read as local time, because an
+// unquoted "12:00 UTC" makes UTC a target instead of the source's zone.
+// Relative words and Unix timestamps do not trigger that warning. Like
+// Warnings, it is quiet and returns nil when conversion would fail.
+func (c *TimeZoneConverter) WarningsForZones(sourceTime string, targetZones ...string) []string {
+	parsed, targets, err := c.prepareConversion(sourceTime, targetZones, true)
 	if err != nil {
 		return nil
 	}
-	warnings := appendDistinctWarning(nil, ambiguityWarning(strings.TrimSpace(targetZone), target.definition))
+	var warnings []string
+	for i, target := range targets {
+		warnings = appendDistinctWarning(warnings, ambiguityWarning(strings.TrimSpace(targetZones[i]), target.definition))
+	}
+	if len(targets) > 1 {
+		warnings = appendDistinctWarning(warnings, zonelessWarning(strings.TrimSpace(sourceTime), parsed))
+	}
 	return appendSourceWarnings(warnings, parsed.zones)
 }
 

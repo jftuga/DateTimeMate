@@ -18,10 +18,11 @@ var optConvBrief bool
 var optConvDecimals int
 
 var convCmd = &cobra.Command{
-	Use:   "conv [source duration] [target duration]",
-	Short: "Convert a duration from group of units to another",
+	Use:   "conv [source duration]... [target duration]",
+	Short: "Convert durations from one group of units to another",
 	Example: `  dtmate conv 90m hm
-  dtmate conv 4321s123456789ns hms.msusns`,
+  dtmate conv 4321s123456789ns hms.msusns
+  dtmate conv 90m 2h -30m hm`,
 	Args:               cobra.ArbitraryArgs,
 	DisableFlagParsing: true, // this allows for negative durations; flags are parsed manually in RunE
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -32,13 +33,14 @@ var convCmd = &cobra.Command{
 		if help {
 			return cmd.Help()
 		}
-		if len(positional) != 2 {
-			return fmt.Errorf("accepts 2 arg(s), received %d", len(positional))
+		if len(positional) < 2 {
+			return fmt.Errorf("requires at least 2 arg(s), only received %d", len(positional))
 		}
 		if noNewline {
 			optRootNoNewline = true
 		}
-		outputConvDuration(positional[0], positional[1], brief, decimals)
+		last := len(positional) - 1
+		outputConvDurations(positional[:last], positional[last], brief, decimals)
 		return nil
 	},
 }
@@ -117,16 +119,14 @@ func parseConvArgs(args []string) (positional []string, brief, noNewline, help b
 	return positional, brief, noNewline, help, decimals, nil
 }
 
-func outputConvDuration(source, target string, brief bool, decimals int) {
-	conv := DateTimeMate.NewConv(DateTimeMate.ConvWithSource(source), DateTimeMate.ConvWithTarget(target), DateTimeMate.ConvWithBrief(brief), DateTimeMate.ConvWithDecimals(decimals))
-	result, err := conv.ConvertDuration()
+// outputConvDurations converts every source to the target units and prints
+// the results in order; any invalid source fails the command
+func outputConvDurations(sources []string, target string, brief bool, decimals int) {
+	conv := DateTimeMate.NewConv(DateTimeMate.ConvWithTarget(target), DateTimeMate.ConvWithBrief(brief), DateTimeMate.ConvWithDecimals(decimals))
+	results, err := conv.ConvertDurations(sources...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if optRootNoNewline {
-		fmt.Print(result)
-	} else {
-		fmt.Println(result)
-	}
+	printResults(results)
 }

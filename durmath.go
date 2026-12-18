@@ -1,5 +1,5 @@
-// durmath.go implements duration arithmetic: adding or subtracting two
-// durations that may be expressed in different units. Results are signed
+// durmath.go implements duration arithmetic: adding or subtracting two or
+// more durations that may be expressed in different units. Results are signed
 // (unless Absolute is set) and rendered either as a largest-to-smallest
 // breakdown from years down to seconds (extended with sub-second units only
 // when the result carries a sub-second remainder) or converted to
@@ -14,21 +14,24 @@ import (
 	"strings"
 )
 
-// ErrNegativeDuration is returned when either duration operand contains a
+// ErrNegativeDuration is returned when any duration operand contains a
 // negative amount; the sign of the operation is already carried by Add/Sub,
 // so negative inputs are rejected.
 var ErrNegativeDuration = errors.New("durmath does not accept negative durations; use -a/--add or -s/--sub to control the operation")
 
 // DurMath adds or subtracts two durations, First and Second, which may be
-// expressed in different units. Target optionally converts the result to a
-// specific group of units; when empty, the result is a full breakdown from
-// years down to seconds. Brief renders compact output such as "2h15m".
-// Decimals sets the number of decimal places on the smallest output unit.
+// expressed in different units. Others holds any further operands: Add sums
+// every operand, and Sub subtracts Second and each of Others from First.
+// Target optionally converts the result to a specific group of units; when
+// empty, the result is a full breakdown from years down to seconds. Brief
+// renders compact output such as "2h15m". Decimals sets the number of decimal
+// places on the smallest output unit.
 // Absolute renders the result without a sign, e.g. -15 minutes becomes
 // 15 minutes.
 type DurMath struct {
 	First    string
 	Second   string
+	Others   []string
 	Target   string
 	Brief    bool
 	Decimals int
@@ -58,6 +61,13 @@ func DurMathWithFirst(first string) OptionsDurMath {
 func DurMathWithSecond(second string) OptionsDurMath {
 	return func(dm *DurMath) {
 		dm.Second = second
+	}
+}
+
+// DurMathWithOthers sets the operands that follow the first and second.
+func DurMathWithOthers(others ...string) OptionsDurMath {
+	return func(dm *DurMath) {
+		dm.Others = others
 	}
 }
 
@@ -94,17 +104,21 @@ func DurMathWithAbsolute(absolute bool) OptionsDurMath {
 
 // String returns a human-readable summary of the DurMath configuration.
 func (dm *DurMath) String() string {
-	return fmt.Sprintf("First:%v Second:%v Target:%v Brief:%v Decimals:%v Absolute:%v", dm.First, dm.Second, dm.Target, dm.Brief, dm.Decimals, dm.Absolute)
+	others := ""
+	if len(dm.Others) > 0 {
+		others = fmt.Sprintf(" Others:%v", dm.Others)
+	}
+	return fmt.Sprintf("First:%v Second:%v%s Target:%v Brief:%v Decimals:%v Absolute:%v", dm.First, dm.Second, others, dm.Target, dm.Brief, dm.Decimals, dm.Absolute)
 }
 
-// Add returns the sum of the two durations.
+// Add returns the sum of all the durations.
 func (dm *DurMath) Add() (string, error) {
 	return dm.compute(false)
 }
 
-// Sub returns the signed difference of the two durations, First minus Second;
-// a negative result is rendered with a single leading "-" unless Absolute
-// is set.
+// Sub returns the signed difference of the durations, First minus Second
+// minus each of Others; a negative result is rendered with a single leading
+// "-" unless Absolute is set.
 func (dm *DurMath) Sub() (string, error) {
 	return dm.compute(true)
 }
@@ -128,32 +142,54 @@ func checkNegativeDuration(source string) error {
 	return nil
 }
 
-// compute parses both operands into integer nanoseconds, adds or subtracts
-// them, and formats the signed result; a negative result is rendered with
-// a leading "-" unless Absolute is set
+// operandName names the operand at a zero-based index for error messages
+func operandName(index int) string {
+	switch index {
+	case 0:
+		return "first duration"
+	case 1:
+		return "second duration"
+	}
+	return fmt.Sprintf("duration %d", index+1)
+}
+
+// total parses every operand into integer nanoseconds and returns their sum,
+// or the first operand minus all the rest when subtract is set. Every operand
+// is checked for a negative amount before any is parsed.
+func (dm *DurMath) total(subtract bool) (int64, error) {
+	operands := append([]string{dm.First, dm.Second}, dm.Others...)
+	for i, operand := range operands {
+		if err := checkNegativeDuration(operand); err != nil {
+			if len(dm.Others) > 0 {
+				return 0, fmt.Errorf("%s: %w", operandName(i), err)
+			}
+			return 0, err
+		}
+	}
+	var total int64
+	for i, operand := range operands {
+		nanos, err := parseDurationNanos(operand)
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", operandName(i), err)
+		}
+		if subtract && i > 0 {
+			nanos = -nanos
+		}
+		total, err = addInt64Checked(total, nanos)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+// compute adds or subtracts the operands and formats the signed result; a
+// negative result is rendered with a leading "-" unless Absolute is set
 func (dm *DurMath) compute(subtract bool) (string, error) {
 	if dm.Decimals < 0 || dm.Decimals > 9 {
 		return "", fmt.Errorf("decimals must be between 0 and 9: %d", dm.Decimals)
 	}
-	if err := checkNegativeDuration(dm.First); err != nil {
-		return "", err
-	}
-	if err := checkNegativeDuration(dm.Second); err != nil {
-		return "", err
-	}
-	first, err := parseDurationNanos(dm.First)
-	if err != nil {
-		return "", fmt.Errorf("first duration: %w", err)
-	}
-	second, err := parseDurationNanos(dm.Second)
-	if err != nil {
-		return "", fmt.Errorf("second duration: %w", err)
-	}
-
-	if subtract {
-		second = -second
-	}
-	result, err := addInt64Checked(first, second)
+	result, err := dm.total(subtract)
 	if err != nil {
 		return "", err
 	}

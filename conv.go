@@ -467,29 +467,62 @@ func expandBriefTargetDuration(period string) ([]string, error) {
 //   - string: The converted duration in the specified target format.
 //   - error: An error if any step of the conversion process fails.
 func (conv *Conv) ConvertDuration() (string, error) {
-	if conv.Decimals < 0 || conv.Decimals > 9 {
-		return "", fmt.Errorf("decimals must be between 0 and 9: %d", conv.Decimals)
-	}
-	source := conv.Source
-	isNegativeDuration := false
-	if s, found := strings.CutPrefix(source, "-"); found {
-		source = s
-		isNegativeDuration = true
-	}
-	total, err := parseDurationNanos(source)
+	results, err := conv.ConvertDurations(conv.Source)
 	if err != nil {
 		return "", err
 	}
-	if isNegativeDuration {
-		total = -total
+	return results[0], nil
+}
+
+// ConvertDurations converts each source as ConvertDuration does, using the
+// configured Target, Brief, and Decimals; Conv.Source is ignored. Results are
+// in the order of the sources. Any invalid source fails the whole call with
+// nil results and, when there are several sources, an error giving the
+// position of the bad one. At least one source is required.
+func (conv *Conv) ConvertDurations(sources ...string) ([]string, error) {
+	if conv.Decimals < 0 || conv.Decimals > 9 {
+		return nil, fmt.Errorf("decimals must be between 0 and 9: %d", conv.Decimals)
 	}
+	if len(sources) == 0 {
+		return nil, errors.New("no source durations specified")
+	}
+	totals := make([]int64, len(sources))
+	for i, source := range sources {
+		total, err := parseSignedDurationNanos(source)
+		if err != nil {
+			if len(sources) > 1 {
+				return nil, fmt.Errorf("source duration %d: %w", i+1, err)
+			}
+			return nil, err
+		}
+		totals[i] = total
+	}
+	// resolved once for all sources, so an ambiguous target warns only once
 	targetUnits, err := resolveTargetUnits(conv.Target)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	result := conv.formatTarget(total, targetUnits)
-	if conv.Brief {
-		result = shrinkPeriod(result)
+	results := make([]string, len(totals))
+	for i, total := range totals {
+		result := conv.formatTarget(total, targetUnits)
+		if conv.Brief {
+			result = shrinkPeriod(result)
+		}
+		results[i] = strings.TrimSpace(result)
 	}
-	return strings.TrimSpace(result), nil
+	return results, nil
+}
+
+// parseSignedDurationNanos is parseDurationNanos with support for a leading
+// "-", which negates the whole source rather than only its first amount
+func parseSignedDurationNanos(source string) (int64, error) {
+	unsigned, negative := strings.CutPrefix(source, "-")
+	total, err := parseDurationNanos(unsigned)
+	if err != nil {
+		return 0, err
+	}
+	if negative {
+		total = -total
+	}
+	return total, nil
 }
