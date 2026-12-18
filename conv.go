@@ -514,9 +514,13 @@ func (conv *Conv) ConvertDurations(sources ...string) ([]string, error) {
 }
 
 // parseSignedDurationNanos is parseDurationNanos with support for a leading
-// "-", which negates the whole source rather than only its first amount
+// "-", which negates the whole source rather than only its first amount;
+// surrounding whitespace does not change which of the two a "-" means
 func parseSignedDurationNanos(source string) (int64, error) {
-	unsigned, negative := strings.CutPrefix(source, "-")
+	unsigned, negative := strings.CutPrefix(strings.TrimSpace(source), "-")
+	if negative && strings.HasPrefix(strings.TrimSpace(unsigned), "-") {
+		return 0, fmt.Errorf("invalid source duration %q: more than one leading minus sign", source)
+	}
 	total, err := parseDurationNanos(unsigned)
 	if err != nil {
 		return 0, err

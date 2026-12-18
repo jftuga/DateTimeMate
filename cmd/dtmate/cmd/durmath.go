@@ -25,6 +25,9 @@ var durMathCmd = &cobra.Command{
   dtmate durmath "1 day" "90 minutes" -s -c minutes`,
 	Args: cobra.MinimumNArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireOperation(optDurMathAdd, optDurMathSub); err != nil {
+			return err
+		}
 		return outputDurMath(args[0], args[1], args[2:]...)
 	},
 }

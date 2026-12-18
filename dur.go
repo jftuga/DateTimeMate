@@ -3,6 +3,7 @@ package DateTimeMate
 import (
 	"fmt"
 	"github.com/jftuga/DateTimeMate/internal/datecalc"
+	"github.com/jftuga/DateTimeMate/internal/wallclock"
 	"github.com/lestrrat-go/strftime"
 	"math"
 	"regexp"
@@ -129,17 +130,11 @@ func (dur *Dur) addOrSub(op int) ([]string, error) {
 	}
 
 	var all []time.Time
+	steps := newStepper(from, periodMatches, op)
 	switch {
-	case dur.Repeat == 0 && dur.Until == "":
-		to, err := applyPeriod(from, periodMatches, op)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, to)
-	case dur.Repeat > 0:
-		to := from
-		for i := 0; i < dur.Repeat; i++ {
-			to, err = applyPeriod(to, periodMatches, op)
+	case dur.Until == "":
+		for i := 0; i < max(dur.Repeat, 1); i++ {
+			to, _, err := steps.next()
 			if err != nil {
 				return nil, err
 			}
@@ -158,19 +153,17 @@ func (dur *Dur) addOrSub(op int) ([]string, error) {
 		if opSub == op && !u.Before(from) {
 			return nil, fmt.Errorf("until date/time %q is not before from %q", dur.Until, dur.From)
 		}
-		to := from
 		for i := 0; ; i++ {
 			if i >= maxUntilIterations {
 				return nil, fmt.Errorf("until would produce more than %d results", maxUntilIterations)
 			}
-			next, err := applyPeriod(to, periodMatches, op)
+			to, advanced, err := steps.next()
 			if err != nil {
 				return nil, err
 			}
-			if next.Equal(to) {
+			if !advanced {
 				return nil, fmt.Errorf("duration %q does not advance toward the until date/time", dur.Period)
 			}
-			to = next
 			if opAdd == op {
 				if to.After(u) {
 					break
@@ -241,6 +234,53 @@ func parsePeriod(period string) ([][2]string, error) {
 		return nil, fmt.Errorf("[parsePeriod] Invalid duration %q in: %s. %s", remains, original, hintMsg)
 	}
 	return matches, nil
+}
+
+// stepper applies a period repeatedly. A period of whole calendar units is
+// stepped on the calendar and each result is then found in the location, so
+// that landing on a time skipped by a clock change does not move later results.
+type stepper struct {
+	at       time.Time
+	location *time.Location
+	period   [][2]string
+	op       int
+	calendar bool
+}
+
+// newStepper returns a stepper that starts at from.
+func newStepper(from time.Time, period [][2]string, op int) *stepper {
+	s := &stepper{at: from, location: from.Location(), period: period, op: op, calendar: isCalendarPeriod(period)}
+	if s.calendar {
+		s.at = wallclock.Fields(from)
+	}
+	return s
+}
+
+// next returns the following date/time and whether the period moved at all,
+// which a zero-length period does not.
+func (s *stepper) next() (to time.Time, advanced bool, err error) {
+	to, err = applyPeriod(s.at, s.period, s.op)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	advanced = !to.Equal(s.at)
+	s.at = to
+	if s.calendar {
+		to = wallclock.Forward(to, s.location)
+	}
+	return to, advanced, nil
+}
+
+// isCalendarPeriod reports whether a parsed period has only whole amounts of
+// calendar units; a fractional amount is applied as elapsed time.
+func isCalendarPeriod(period [][2]string) bool {
+	for _, match := range period {
+		amount, err := strconv.ParseFloat(match[0], 64)
+		if err != nil || amount != math.Trunc(amount) || !datecalc.IsCalendarUnit(normalizeUnit(match[1])) {
+			return false
+		}
+	}
+	return true
 }
 
 // applyPeriod applies each (amount, unit) pair of a parsed period to a date/time

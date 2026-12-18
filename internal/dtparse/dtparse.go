@@ -11,9 +11,12 @@
 package dtparse
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jftuga/DateTimeMate/internal/wallclock"
 )
 
 // Kind classifies a layout's shape, which decides the post-parse behavior:
@@ -138,8 +141,9 @@ func buildLayouts() []layoutEntry {
 	return table
 }
 
-// outOfRange reports whether a time.Parse error means the input matched the
-// layout's shape but a component value was invalid (e.g. a 61-minute time);
+// outOfRange reports whether a parse error means the input matched the
+// layout's shape but a component value was invalid (e.g. a 61-minute time)
+// or the time was skipped by a clock change;
 // such input is rejected immediately instead of falling through to layouts
 // that might silently misread it. The exception is an out-of-range hour
 // from a meridiem (12-hour) layout: hours 13-23 are valid in the 24-hour
@@ -147,6 +151,9 @@ func buildLayouts() []layoutEntry {
 // "2024-01-15 17:45:00 +0545 +0545", or the "20" of a year) only means the
 // meridiem layout does not apply, and later layouts must still be tried.
 func outOfRange(layout string, err error) bool {
+	if errors.Is(err, wallclock.ErrSkipped) {
+		return true
+	}
 	if err == nil || !strings.Contains(err.Error(), "out of range") {
 		return false
 	}
@@ -183,22 +190,21 @@ func ParseDetailed(source string, loc *time.Location) (Result, error) {
 	for _, entry := range layouts {
 		var result Result
 		var err error
-		if entry.kind == KindZoned {
+		switch entry.kind {
+		case KindZoned:
 			var matched bool
 			result, matched, err = ParseZonedLayout(entry.layout, source)
 			if matched {
 				return result, err
 			}
-		} else {
+		case KindTimeOnly:
 			result.Kind = entry.kind
-			result.Time, err = time.ParseInLocation(entry.layout, source, loc)
+			result.Time, err = parseTimeToday(entry.layout, source, time.Now().In(loc))
+		default:
+			result.Kind = entry.kind
+			result.Time, err = ParseWallClock(entry.layout, source, loc)
 		}
 		if err == nil {
-			if entry.kind == KindTimeOnly {
-				now := time.Now().In(loc)
-				t := result.Time
-				result.Time = time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
-			}
 			return result, nil
 		}
 		if outOfRange(entry.layout, err) {

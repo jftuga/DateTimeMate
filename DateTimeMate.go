@@ -2,12 +2,15 @@ package DateTimeMate
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jftuga/DateTimeMate/internal/dtparse"
+	"github.com/jftuga/DateTimeMate/internal/wallclock"
 	"github.com/lestrrat-go/strftime"
 )
 
@@ -194,7 +197,7 @@ func parseSlashDate(source string, loc *time.Location, quiet bool) (time.Time, b
 		dateLayout = "2/1/" + yearLayout
 	}
 	for _, suffix := range slashDateTimeSuffixes {
-		t, err := time.ParseInLocation(dateLayout+suffix, source, loc)
+		t, err := dtparse.ParseWallClock(dateLayout+suffix, source, loc)
 		if err == nil {
 			return t, true, nil
 		}
@@ -205,13 +208,14 @@ func parseSlashDate(source string, loc *time.Location, quiet bool) (time.Time, b
 	return time.Time{}, true, fmt.Errorf("unable to parse date/time: %q", source)
 }
 
-// outOfRangeParseError reports whether a time.Parse error means the input
+// outOfRangeParseError reports whether a parse error means the input
 // matched the layout's shape but a component value was invalid (e.g.
-// "2024-02-30": day out of range); such input must be rejected immediately
-// rather than falling through to lenient parsers that silently normalize
-// or even mangle it ("08:61:00" used to come back as "08:06:01")
+// "2024-02-30": day out of range) or a clock change skips the time; such
+// input must be rejected immediately rather than falling through to lenient
+// parsers that silently normalize or even mangle it ("08:61:00" used to come
+// back as "08:06:01")
 func outOfRangeParseError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "out of range")
+	return err != nil && (errors.Is(err, wallclock.ErrSkipped) || strings.Contains(err.Error(), "out of range"))
 }
 
 // parseDateTime parses a date/time string, interpreting zone-less input in
@@ -351,7 +355,7 @@ func parseIntegerDateTime(source string, loc *time.Location) (time.Time, error) 
 	default:
 		return time.Time{}, fmt.Errorf("ambiguous integer date/time %q: expected 4 digits (year), 8 (date), 10 (seconds), 13 (milliseconds), or 14 (date/time)", source)
 	}
-	t, err := time.ParseInLocation(layout, source, loc)
+	t, err := dtparse.ParseWallClock(layout, source, loc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("unable to parse integer date/time %q: %w", source, err)
 	}
