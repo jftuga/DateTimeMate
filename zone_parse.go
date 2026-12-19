@@ -33,6 +33,24 @@ type sourceZone struct {
 type parsedDateTime struct {
 	time  time.Time
 	zones []sourceZone
+	shape sourceShape
+}
+
+// sourceShape records which parts of a date/time the source spelled out.
+type sourceShape int
+
+const (
+	shapeDateTime sourceShape = iota
+	shapeDateOnly
+	shapeTimeOnly
+)
+
+// dateOnlyIf returns shapeDateOnly when dateOnly is true, else shapeDateTime.
+func dateOnlyIf(dateOnly bool) sourceShape {
+	if dateOnly {
+		return shapeDateOnly
+	}
+	return shapeDateTime
 }
 
 type zoneResolution struct {
@@ -184,7 +202,7 @@ func parseDateTimeDetailed(source string, loc *time.Location, options parseOptio
 	for _, layout := range wallClockLayouts {
 		t, err := dtparse.ParseWallClock(layout, source, loc)
 		if err == nil {
-			return parsedDateTime{time: t}, nil
+			return parsedDateTime{time: t, shape: dateOnlyIf(layout == time.DateOnly)}, nil
 		}
 		if outOfRangeParseError(err) {
 			return parsedDateTime{}, fmt.Errorf("invalid date/time %q: %v", source, err)
@@ -194,7 +212,7 @@ func parseDateTimeDetailed(source string, loc *time.Location, options parseOptio
 		return parsed, err
 	}
 	if t, claimed, err := parseSlashDate(source, loc, options.quiet); claimed {
-		return parsedDateTime{time: t}, err
+		return parsedDateTime{time: t, shape: dateOnlyIf(!strings.ContainsAny(source, " T"))}, err
 	}
 	raw, err := dtparse.ParseDetailed(source, loc)
 	if err != nil {
@@ -203,7 +221,10 @@ func parseDateTimeDetailed(source string, loc *time.Location, options parseOptio
 	if raw.Kind == dtparse.KindZoned {
 		return resolveParsedZones(raw, options)
 	}
-	return parsedDateTime{time: raw.Time}, nil
+	if raw.Kind == dtparse.KindTimeOnly {
+		return parsedDateTime{time: raw.Time, shape: shapeTimeOnly}, nil
+	}
+	return parsedDateTime{time: raw.Time, shape: dateOnlyIf(!raw.HasClock)}, nil
 }
 
 // parseDateTimeOrUnixDetailed shares normalization, integer and relative-date
@@ -224,7 +245,8 @@ func parseDateTimeOrUnixDetailed(source string, loc *time.Location, options pars
 		} else {
 			t, err = parseIntegerDateTime(source, loc)
 		}
-		return parsedDateTime{time: t}, err
+		digits := timestampDigits(source)
+		return parsedDateTime{time: t, shape: dateOnlyIf(digits == 4 || digits == 8)}, err
 	}
 	return parseDateTimeDetailed(ConvertRelativeDateToActual(source), loc, options)
 }

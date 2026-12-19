@@ -202,6 +202,7 @@ func ParseDetailed(source string, loc *time.Location) (Result, error) {
 			result.Time, err = parseTimeToday(entry.layout, source, time.Now().In(loc))
 		default:
 			result.Kind = entry.kind
+			result.HasClock = layoutHasClock(entry.layout)
 			result.Time, err = ParseWallClock(entry.layout, source, loc)
 		}
 		if err == nil {
