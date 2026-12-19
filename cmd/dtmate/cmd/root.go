@@ -35,8 +35,9 @@ ZONE ABBREVIATIONS
   an abbreviation such as EST means one fixed offset on every date and host:
     EST is always UTC-05:00, even in July; list them with: dtmate tz -l
   an ambiguous abbreviation (EST, CST, IST, ...) uses its primary meaning and
-    diff, dur, fmt, and tz warn on stderr after the command succeeds
-  DTMATE_TZ_ALIASES maps abbreviations to IANA zones for diff, dur, fmt, and tz;
+    diff, dur, fmt, stats --dates, and tz warn on stderr after the command
+    succeeds
+  DTMATE_TZ_ALIASES maps abbreviations to IANA zones for diff, dur, fmt, stats, and tz;
     separate entries with |, keys are case-insensitive:
     export DTMATE_TZ_ALIASES="EST=America/New_York|IST=Asia/Jerusalem"
   an aliased abbreviation does not warn and follows its zone's DST rules:
@@ -60,7 +61,7 @@ CONVERSION NOTES
 // rootCmd represents the base command when called without any subcommands
 var rootCmd = &cobra.Command{
 	Use:     "dtmate",
-	Short:   "Compute date/time differences, durations, conversions, and reformatting",
+	Short:   "Compute date/time differences, durations, conversions, statistics, and reformatting",
 	Version: DateTimeMate.ModVersion,
 	Run: func(cmd *cobra.Command, args []string) {
 		if optRootShowExamples {

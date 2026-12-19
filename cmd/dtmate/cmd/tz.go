@@ -128,7 +128,7 @@ func listZones() {
 	fmt.Println("IANA zone names such as America/New_York or Asia/Kolkata are also supported")
 	fmt.Println("and preferred: unlike the fixed offsets above, they are DST aware.")
 	fmt.Println("List them with: dtmate tz --list-iana")
-	fmt.Println("Map abbreviations to IANA zones for diff, dur, fmt, and tz with the")
+	fmt.Println("Map abbreviations to IANA zones for diff, dur, fmt, stats, and tz with the")
 	fmt.Printf("%s environment variable, for example:\n", DateTimeMate.ZoneAliasesEnvVar)
 	fmt.Printf("  %s=\"IST=Asia/Jerusalem|CST=Asia/Shanghai\"\n", DateTimeMate.ZoneAliasesEnvVar)
 	fmt.Println("An aliased abbreviation follows that zone's DST rules instead of the")
