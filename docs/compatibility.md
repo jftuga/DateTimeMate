@@ -1,5 +1,12 @@
 # Compatibility notes since 1.23.0
 
+## 1.27.0
+
+The new [`stats` command](cli.md#statistics) summarizes a list of dates or
+times. The Go package adds `NewStats` and its options, `StatsResult`,
+`StatsSourceError`, `ErrNoTimeOfDay` and `ErrNoDate`. Existing commands and
+functions behave as before.
+
 ## 1.26.0
 
 `conv`, `durmath` and `tz` now [accept more than two arguments](cli.md#commands).

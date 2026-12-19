@@ -16,6 +16,8 @@ and impossible values such as `2024-02-30` and `08:61:00` return errors.
 * Times accept a 24-hour clock or AM/PM in either case, with or without a
   space. A time alone (`08:30`, `3:04pm`, `11:00 AM`, `12:34:56.1234`) refers
   to today. In `dtmate tz`, `08:30 CET` uses today's date in CET.
+  `dtmate stats` uses only the [time of day](cli.md#times-of-day), unless you
+  add `--dates`.
 * `now` and `today` mean the current time. `yesterday` and `tomorrow` are
   exactly 24 hours before or after it, even across daylight saving changes.
 
@@ -53,6 +55,9 @@ An explicit time skipped by a clock change is an error. For example,
 `2024-03-10 02:30:00` never occurred in New York. This applies to local
 time, IANA zones in `tz` and [aliases](time-zones.md#aliases). Numeric
 offsets and fixed abbreviations have no clock changes.
+
+By default, `dtmate stats` ignores dates, so it accepts `2024-03-10 02:30:00`
+as the time of day 02:30. With `--dates`, the rules above apply.
 
 ## Duration units
 

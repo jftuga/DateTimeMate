@@ -55,7 +55,7 @@ func TestZoneWarningCLI(t *testing.T) {
 		{name: "fmt contradiction", args: []string{"fmt", "2026-12-02 06:20:19 +0100 EST", fmtSpec}, errorContains: "source names both"},
 		{name: "help alias scope", args: []string{"--help-all"}, stdoutContains: "DTMATE_TZ_ALIASES maps abbreviations to IANA zones for diff, dur, fmt, stats, and tz"},
 		{name: "list zone alias scope", args: []string{"tz", "--list-zones"}, stdoutContains: "for diff, dur, fmt, stats, and tz"},
-		{name: "version", args: []string{"--version"}, stdout: "dtmate version 1.26.1\nhttps://github.com/jftuga/DateTimeMate\n"},
+		{name: "version", args: []string{"--version"}, stdout: "dtmate version 1.27.0\nhttps://github.com/jftuga/DateTimeMate\n"},
 		{name: "fmt list", args: []string{"fmt", "--list"}, stdoutContains: "%Z  the time zone name"},
 		{name: "fmt alias", args: []string{"fmt", "2026-12-02 06:20:19 CST", fmtSpec}, aliases: "CST=Asia/Shanghai", stdout: "2026-12-02T06:20:19 +0800 CST\n"},
 		{name: "fmt alias follows DST", args: []string{"fmt", "2026-07-04 12:00:00 EST", fmtSpec}, aliases: "EST=America/New_York", stdout: "2026-07-04T12:00:00 -0400 EDT\n"},
