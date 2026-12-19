@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/jftuga/DateTimeMate"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -98,4 +99,32 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("new format:", newFormat)
+
+	fmt.Println("===================================================")
+	// what time of day does this usually happen?
+	bedtimes := []string{"2026-12-14 23:50", "2026-12-16 00:10", "2026-12-16 23:40", "2026-12-18 00:20"}
+	stats := DateTimeMate.NewStats(
+		DateTimeMate.StatsWithSources(bedtimes...))
+	lines, summary, err := stats.CalculateStats()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("stats:", stats)
+	fmt.Println(strings.Join(lines, "\n"))
+	fmt.Println("mean time of day:", summary.Mean.Format("15:04"))
+
+	fmt.Println("===================================================")
+	// when did these things happen?
+	stats = DateTimeMate.NewStats(
+		DateTimeMate.StatsWithSources(bedtimes...),
+		DateTimeMate.StatsWithDates(true))
+	lines, summary, err = stats.CalculateStats()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println("stats:", stats)
+	fmt.Println(strings.Join(lines, "\n"))
+	fmt.Println("mean date:", summary.Mean.Format("2006-01-02"))
 }

@@ -1,7 +1,7 @@
 # DateTimeMate
 
 `dtmate` is a command-line tool and Go package for date and time arithmetic,
-time zone conversion and date formatting.
+time zone conversion, date formatting and statistics on dates and times.
 
 ## Installation
 
@@ -44,10 +44,23 @@ Monday, July 22, 2024
 $ dtmate tz "2024-07-01 12:00 UTC" America/New_York Europe/Paris
 2024-07-01 08:00:00 -0400 EDT
 2024-07-01 14:00:00 +0200 CEST
+
+$ dtmate stats 23:50 00:10 23:40 00:20
+count:    4
+earliest: 23:40:00
+latest:   00:20:00
+range:    40 minutes
+mean:     00:00:00
+median:   00:00:00
+stddev:   18 minutes 15 seconds
 ```
 
 Use `-a` to add, `-s` to subtract and `-b` for brief output.
 Write durations as `1h30m` or `"1 hour 30 minutes"`.
+
+By default, `stats` answers "what time of day does this usually happen?"
+Add `--dates` to answer "when did these things happen?" See
+[statistics](docs/cli.md#statistics).
 
 Run `dtmate --examples` for more examples or `dtmate <command> --help` for options.
 

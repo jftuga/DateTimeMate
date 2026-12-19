@@ -63,7 +63,7 @@ export DTMATE_TZ_ALIASES="EST=America/New_York|CST=Asia/Shanghai"
 With this setting, `2026-07-04 12:00:00 EST` means noon EDT (UTC−04:00).
 If the input also gives a numeric offset, the zone's offset must match
 at the specified instant. An invalid alias setting causes `diff`, `dur`,
-`fmt` and `tz` to fail even when the input contains no abbreviation.
+`fmt`, `stats` and `tz` to fail even when the input contains no abbreviation.
 
 ## Warnings
 
@@ -85,7 +85,9 @@ $ DTMATE_TZ_ALIASES="CST=Asia/Shanghai" dtmate diff "2026-12-02 06:20:19 CST" "2
 ```
 
 Warnings follow input order for `diff` (including stdin), `dur` (start then
-limit) and `fmt` (source). The `tz` command checks targets before the source.
+limit), `fmt` (source) and `stats --dates` (all values). Without `--dates`,
+`stats` uses times as written, so it gives no zone warnings. The `tz` command
+checks targets before the source.
 Conversion, formatting and all repetitions must succeed before these
 warnings appear. Repetitions don't duplicate warnings. `fmt --list` is quiet.
 
@@ -98,7 +100,7 @@ can appear even on failure.
 
 The library never reads `DTMATE_TZ_ALIASES`. Pass the map returned by
 `ParseZoneAliases` to `TimeZoneConverterWithAliases`, `DiffWithAliases`,
-`DurWithAliases` or `ReformatWithAliases`.
+`DurWithAliases`, `StatsWithAliases` or `ReformatWithAliases`.
 
 Source abbreviation lookup tries the alias first, then any custom
 `TimeZoneConverter.ZoneAbbrevs` entry, then `LoadZoneDefinitions()`.
@@ -112,8 +114,8 @@ return distinct warnings in the order above and return nil on failure or
 when there are no warnings. They don't print or repeat slash-date warnings.
 
 * `ZoneAmbiguityWarnings(source)` covers shared parsing in `Reformat`,
-  `Diff` and `Dur`. Use `ZoneAmbiguityWarningsWithAliases(source, aliases)`
-  when passing aliases.
+  `Diff`, `Dur` and `Stats`. Use
+  `ZoneAmbiguityWarningsWithAliases(source, aliases)` when passing aliases.
 * `TimeZoneConverter.Warnings(source, target)` and
   `TimeZoneConverter.WarningsForZones(source, targets...)` use the
   converter's own definitions and aliases.

@@ -109,6 +109,52 @@ if err != nil {
 fmt.Println(difference) // 7 hours
 ```
 
+## Summarize dates and times
+
+By default, `Stats` answers "what time of day does this usually happen?" It
+ignores dates and handles times on both sides of midnight.
+
+```go
+stats := DateTimeMate.NewStats(
+	DateTimeMate.StatsWithSources("23:50", "00:10", "23:40", "00:20"))
+lines, result, err := stats.CalculateStats()
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(lines[6])                    // stddev:   18 minutes 15 seconds
+fmt.Println(result.Mean.Format("15:04")) // 00:00
+```
+
+Use `StatsWithDates` to answer "when did these things happen?" instead.
+
+```go
+stats = DateTimeMate.NewStats(
+	DateTimeMate.StatsWithSources("2026-12-14", "2026-12-16"),
+	DateTimeMate.StatsWithDates(true))
+_, result, err = stats.CalculateStats()
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(result.Mean.Format("2006-01-02"), result.Range) // 2026-12-15 48h0m0s
+```
+
+`CalculateStats` returns formatted lines and a `StatsResult`. Its `Earliest`,
+`Latest`, `Mean` and `Median` fields are `time.Time` values. `Range` and
+`StdDev` are `time.Duration` values and are not rounded for display.
+
+* Without `StatsWithDates`, the times carry the placeholder date 0000-01-01
+  UTC. Use only their time of day. `Latest` can be before `Earliest` when
+  the times cross midnight.
+* `Spread` is true when the times of day are too spread out for a meaningful
+  mean. The library doesn't print this warning.
+* A source that can't be used returns a `*StatsSourceError` with its index.
+  It wraps `ErrNoTimeOfDay` for a date without a time, or `ErrNoDate` for a
+  time without a date when dates are included.
+* `StatsWithBrief` shortens durations in the formatted lines and
+  `StatsWithAliases` takes a [zone alias map](time-zones.md#aliases).
+
+See [statistics](cli.md#statistics) for the rules both modes follow.
+
 ## Convert between time zones
 
 ```go
@@ -175,8 +221,8 @@ fmt.Println(formatted) // 2026-07-04 12:00:00 -0400 EDT
 fmt.Println(DateTimeMate.ZoneAmbiguityWarningsWithAliases("2026-07-04 12:00:00 EST", aliases)) // []
 ```
 
-`DiffWithAliases` and `DurWithAliases` take the same map. After a successful
-`ConvertTimeZone`, use that converter's `Warnings(source, target)` method to
+`DiffWithAliases`, `DurWithAliases` and `StatsWithAliases` take the same map.
+After a successful `ConvertTimeZone`, use that converter's `Warnings(source, target)` method to
 honor its aliases and custom definitions. After `ConvertTimeZones`, use
 `WarningsForZones(source, targets...)`.
 

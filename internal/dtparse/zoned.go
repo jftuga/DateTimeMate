@@ -23,6 +23,8 @@ type Result struct {
 	Time   time.Time
 	Kind   Kind
 	Fields []ZoneField
+	// HasClock reports whether a KindWallClock layout read a time of day.
+	HasClock bool
 }
 
 var fieldPositions = regexp.MustCompile(`\S+`)
